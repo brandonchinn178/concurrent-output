@@ -8,7 +8,7 @@
 -- Concurrent output handling.
 --
 -- > import Control.Concurrent.Async
--- > import Control.Concurrent.Output
+-- > import System.Console.Concurrent
 -- >
 -- > main = withConcurrentOutput $
 -- > 	outputConcurrent "washed the car\n"
@@ -17,13 +17,13 @@
 -- >		`concurrently`
 -- > 	createProcessConcurrent (proc "ls" [])
 
-module Control.Concurrent.Output (
+module System.Console.Concurrent (
 	withConcurrentOutput,
-	flushConcurrentOutput,
 	Outputable(..),
 	outputConcurrent,
 	createProcessConcurrent,
 	waitForProcessConcurrent,
+	flushConcurrentOutput,
 	lockOutput,
 ) where
 
@@ -71,11 +71,14 @@ globalOutputHandle = unsafePerformIO $
 getOutputHandle :: IO OutputHandle
 getOutputHandle = readMVar globalOutputHandle
 
--- | Holds a lock while performing an action that will display output.
--- While this is running, other threads that try to lockOutput will block,
--- and calls to `outputConcurrent` and `createProcessConcurrent`
--- will result in that concurrent output being buffered and not
--- displayed until the action is done.
+-- | Holds a lock while performing an action. This allows the action to
+-- perform its own output to the console, without using functions from this
+-- module.
+--
+-- While this is running, other threads that try to lockOutput will block.
+-- Any calls to `outputConcurrent` and `createProcessConcurrent` will not
+-- block, but the output will be buffered and displayed only once the
+-- action is done.
 lockOutput :: (MonadIO m, MonadMask m) => m a -> m a
 lockOutput = bracket_ (liftIO takeOutputLock) (liftIO dropOutputLock)
 
@@ -125,7 +128,10 @@ withConcurrentOutput :: IO a -> IO a
 withConcurrentOutput a = a `finally` flushConcurrentOutput
 
 -- | Blocks until any processes started by `createProcessConcurrent` have
--- finished, and any buffered output is displayed.
+-- finished, and any buffered output is displayed. 
+--
+-- `withConcurrentOutput` calls this at the end; you can call it anytime
+-- you want to flush output.
 flushConcurrentOutput :: IO ()
 flushConcurrentOutput = do
 	-- Wait for all outputThreads to finish.
@@ -152,7 +158,7 @@ instance Outputable T.Text where
 instance Outputable String where
 	toOutput = toOutput . T.pack
 
--- | Displays a value to stdout, and flush output so it's displayed.
+-- | Displays a value to stdout.
 --
 -- Uses locking to ensure that the whole output occurs atomically
 -- even when other threads are concurrently generating output.

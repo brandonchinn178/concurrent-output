@@ -1,15 +1,15 @@
 Name: concurrent-output
-Version: 1.0.1
+Version: 1.1.0
 Cabal-Version: >= 1.8
-License: BSD3
+License: BSD2
 Maintainer: Joey Hess <id@joeyh.name>
-Author: Joey Hess
+Author: Joey Hess, Joachim Breitner
 Stability: Stable
-Copyright: 2015 Joey Hess
+Copyright: 2015 Joey Hess, 2009 Joachim Breitner
 License-File: LICENSE
 Build-Type: Simple
-Category: Concurrency
-Synopsis: handling concurrent output
+Category: User Interfaces
+Synopsis: Ungarble output from several threads
 Description:
  Provides a simple interface for writing concurrent programs that
  need to output a lot of status messages to the console, and/or run
@@ -31,7 +31,7 @@ Library
     , transformers (>= 0.3.0 && < 0.5.0)
     , exceptions (>= 0.8.0 && < 0.9.0)
   Exposed-Modules:
-    Control.Concurrent.Output
+    System.Console.Concurrent
   Other-Modules:
     Utility.Monad
     Utility.Data

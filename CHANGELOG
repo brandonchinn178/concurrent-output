@@ -1,3 +1,9 @@
+concurrent-output (1.0.2) UNRELEASED; urgency=medium
+
+  * Renamed module.
+
+ -- Joey Hess <id@joeyh.name>  Thu, 29 Oct 2015 16:29:36 -0400
+
 concurrent-output (1.0.1) unstable; urgency=medium
 
   * Generalize what can be output.
