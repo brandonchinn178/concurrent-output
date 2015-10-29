@@ -1,0 +1,5 @@
+concurrent-output (1.0.0) unstable; urgency=medium
+
+  * First release.
+
+ -- Joey Hess <id@joeyh.name>  Wed, 28 Oct 2015 21:01:23 -0400
