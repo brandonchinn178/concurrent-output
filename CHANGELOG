@@ -1,3 +1,10 @@
+concurrent-output (1.0.1) UNRELEASED; urgency=medium
+
+  * Generalize what can be output.
+  * Dropped dependency on MissingH; added dependency on text.
+
+ -- Joey Hess <id@joeyh.name>  Thu, 29 Oct 2015 00:40:17 -0400
+
 concurrent-output (1.0.0) unstable; urgency=medium
 
   * First release.
