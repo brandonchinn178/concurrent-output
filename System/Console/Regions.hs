@@ -262,10 +262,11 @@ displayThread isterm endsignal = go ([], [])
 			(EndSignal <$> waitTSem endsignal)
 		case change of
 			RegionChange snapshot@(_, regions) -> do
-				changedRegions origregions regions
+				when isterm $
+					changedRegions origregions regions
 				go snapshot
 			BufferChange buffer -> do
-				inAreaAbove origregions $
+				inAreaAbove isterm origregions $
 					emitOutputBuffer stdout buffer
 				go origsnapshot
 			EndSignal () -> return ()
@@ -354,14 +355,16 @@ changeOffsets ((r, changed):rs) n c
 -- Move cursor up before the regions, performs some output there,
 -- which will scroll down and overwrite the regions, so 
 -- redraws all the regions below.
-inAreaAbove :: [Region] -> IO () -> IO ()
-inAreaAbove regions outputter = do
-	unless (null regions) $
-		cursorUpLine (length regions)
-	clearFromCursorToScreenEnd
+inAreaAbove :: Bool -> [Region] -> IO () -> IO ()
+inAreaAbove isterm regions outputter = do
+	when isterm $ do
+		unless (null regions) $
+			cursorUpLine (length regions)
+		clearFromCursorToScreenEnd
 	outputter
-	setCursorColumn 0 -- just in case the output lacked a newline
-	displayRegions (reverse regions)
+	when isterm $ do
+		setCursorColumn 0 -- just in case the output lacked a newline
+		displayRegions (reverse regions)
 	hFlush stdout
 
 displayRegions :: [Region] -> IO ()
