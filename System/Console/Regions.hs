@@ -69,7 +69,7 @@ module System.Console.Regions (
 	finishConsoleRegion,
 	-- * STM interface
 	--
-	-- | These actions can be composed into a STM transation; 
+	-- | These actions can be composed into a STM transaction; 
 	-- once the transaction completes the console will be updated
 	-- a single time to reflect all the changes made.
 	openConsoleRegionSTM,
@@ -81,6 +81,7 @@ module System.Console.Regions (
 
 import Data.Monoid
 import Data.String
+import Data.Char
 import qualified Data.ByteString as B
 import Control.Monad
 import Control.Applicative
@@ -99,19 +100,27 @@ import System.Console.Concurrent
 import Utility.Monad
 import Utility.Exception
 
--- | A region of the console that can be outputted to.
+-- | A region of the console.
 data ConsoleRegion
-	= ConsoleLine -- ^ one full line of the console
+	= ConsoleLine -- ^ at least one full line of the console, maybe more
 	-- | ConsoleLinePart Int -- ^ part of a line, of a given width
 	deriving (Eq, Show)
 
 newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
 	deriving (Eq)
 
+type Width = Int
+type Height = Int
+
 data Region = Region
 	{ regionContent :: B.ByteString
+	, regionHeight :: (Width -> Height)
+	-- ^ Function from console width to the height of this region
 	, consoleRegion :: ConsoleRegion
-	} deriving (Eq, Show)
+	}
+
+instance Eq Region where
+	a == b = regionContent a == regionContent b && consoleRegion a == consoleRegion b
 
 type RegionList = TMVar [ConsoleRegionHandle]
 
@@ -146,8 +155,7 @@ setConsoleRegion h = atomically . setConsoleRegionSTM h
 setConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
-	let !r' = r { regionContent = toOutput v }
-	writeTVar tv r'
+	writeTVar tv (modifyRegion r (const (toOutput v)))
 
 -- | Appends the value to whatever was already on display within a console
 -- region.
@@ -157,9 +165,12 @@ appendConsoleRegion h = atomically . appendConsoleRegionSTM h
 appendConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
-	let !c = regionContent r <> toOutput v
-	let !r' = r { regionContent = c }
-	writeTVar tv r'
+	writeTVar tv (modifyRegion r (<> toOutput v))
+
+modifyRegion :: Region -> (B.ByteString -> B.ByteString) -> Region
+modifyRegion r f = r { regionContent = c, regionHeight = calcRegionHeight c }
+  where
+	!c = f (regionContent r)
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
@@ -179,6 +190,7 @@ openConsoleRegionSTM :: ConsoleRegion -> STM ConsoleRegionHandle
 openConsoleRegionSTM cr = do
 	let r = Region
 		{ regionContent = mempty
+		, regionHeight = calcRegionHeight mempty
 		, consoleRegion = cr
 		}
 	h <- ConsoleRegionHandle <$> newTVar r
@@ -249,7 +261,7 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 		when isterm $
 			installResizeHandler Nothing
 
-trackConsoleWidth :: TMVar Int -> IO ()
+trackConsoleWidth :: TMVar Width -> IO ()
 trackConsoleWidth cwidth = do
 	let getwidth = do
 		v <- Console.size
@@ -265,12 +277,12 @@ trackConsoleWidth cwidth = do
 data DisplayChange
 	= BufferChange [(StdHandle, OutputBuffer)]
 	| RegionChange RegionSnapshot
-	| TerminalResize (Maybe Int)
+	| TerminalResize (Maybe Width)
 	| EndSignal ()
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region], Maybe Int)
+type RegionSnapshot = ([ConsoleRegionHandle], [Region], Maybe Width)
 
-displayThread :: Bool -> TMVar Int -> TSem -> IO ()
+displayThread :: Bool -> TMVar Width -> TSem -> IO ()
 displayThread isterm cwidth endsignal = do
 	origwidth <- atomically $ tryReadTMVar cwidth
 	go ([], [], origwidth)
@@ -410,3 +422,60 @@ displayRegions = mapM_ $ \r -> do
 installResizeHandler :: Maybe (IO ()) -> IO ()
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
+
+calcRegionHeight :: B.ByteString -> Width -> Height
+calcRegionHeight b width = sum $ map (calcLineHeight width) (B.split wnl b)
+  where
+	wnl = fromIntegral (ord '\n')
+
+-- Calculate the height a line would occupy if output onto a console
+-- with a given width, starting from the first column.
+--
+-- Note that this counts each byte, is not aware of multibyte characters,
+-- so will over-estimate a bit for those.
+--
+-- Also an issue are ANSI escape sequences for eg, setting colors or the
+-- title. This is handled by stripping out common ANSI escape sequences
+-- and control characters.
+calcLineHeight :: Width -> B.ByteString -> Height
+calcLineHeight width b
+	| width < 1 || B.null b = 1 -- even an empty line is 1 line high
+	| otherwise =
+		let (q,r) = (B.length b - countInvisibleBytes b) `quotRem` width
+		in q + if r > 0 then 1 else 0
+
+-- ANSI sequences and control characters.
+countInvisibleBytes :: B.ByteString -> Int
+countInvisibleBytes = go 0 . breakesc
+  where
+	go c (beforeesc, b)
+		| B.length b <= 1 = B.length b + c'
+		| headis csi (B.drop 1 b) = countseq breakcsi
+		| headis osc (B.drop 1 b) = countseq breakosc
+		-- found an ESC but apparently not in an ANSI sequence;
+		-- count it as 1 invisible control character
+		| otherwise = go (c'+1) (breakesc (B.drop 1 b))
+	  where
+		c' = c + countControlChars beforeesc
+		countseq breaker =
+			let (inseq, b') = breaker (B.drop 2 b)
+			-- add 1 for the ESC and one for the head char
+			-- that introduced the sequence, plus the length
+			-- of the rest of the sequence, plus 1 for 
+			-- the end char of the sequence.
+			in go (c'+1+1+B.length inseq+1) (breakesc (B.drop 1 b'))
+
+	esc = fromIntegral (ord '\ESC')
+	bel = fromIntegral (ord '\BEL')
+	breakesc = B.break (== esc)
+	headis c b = B.head b ==c
+	csi = fromIntegral (ord '[') -- Control Sequence Introducer
+	csiend c = c >= 64 && c < 127
+	breakcsi = B.break csiend
+	osc = fromIntegral (ord ']') -- Operating system command
+	breakosc = B.break (== bel)
+
+countControlChars :: B.ByteString -> Int
+countControlChars = length . filter iscontrol8 . B.unpack
+  where
+	iscontrol8 c = c < 32 || c == 127 -- del
