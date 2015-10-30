@@ -16,7 +16,7 @@ message n = do
 	outputConcurrent ("Message " ++ show n ++ "\n")
 
 download :: Int -> IO ()
-download n = withConsoleRegion ConsoleLine $ \r -> do
+download n = withConsoleRegion Linear $ \r -> do
 	threadDelay (10000 * n)
 	setConsoleRegion r basemsg
 	go n r

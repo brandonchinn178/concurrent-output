@@ -25,7 +25,7 @@
 -- > 	outputConcurrent ("Message " ++ show n ++ "\n")
 -- > 
 -- > download :: Int -> IO ()
--- > download n = withConsoleRegion ConsoleLine $ \r -> do
+-- > download n = withConsoleRegion Linear $ \r -> do
 -- > 	setConsoleRegion r basemsg
 -- > 	go n r
 -- >   where
@@ -58,8 +58,8 @@
 module System.Console.Regions (
 	-- * Initialization
 	displayConsoleRegions,
-	ConsoleRegion(..),
 	ConsoleRegionHandle,
+	RegionLayout(..),
 	withConsoleRegion,
 	openConsoleRegion,
 	closeConsoleRegion,
@@ -100,10 +100,21 @@ import System.Console.Concurrent
 import Utility.Monad
 import Utility.Exception
 
--- | A region of the console.
-data ConsoleRegion
-	= ConsoleLine -- ^ at least one full line of the console, maybe more
-	-- | ConsoleLinePart Int -- ^ part of a line, of a given width
+-- | Controls how a region is laid out in the console.
+--
+-- Here's an annotated example of how the console layout works.
+--
+-- > scrolling......
+-- > scrolling......
+-- > scrolling......
+-- > aaaaaa......... -- Linear
+-- > bbbbbbbbbbbbbbb -- Linear
+-- > bbb............       (expanded to multiple lines)
+-- > ccccccccc...... -- Linear
+-- > ddddeeeefffffff -- [InLine]
+-- > ffffgggggg.....       (expanded to multiple lines)
+-- > 
+data RegionLayout = Linear | InLine
 	deriving (Eq, Show)
 
 newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
@@ -116,11 +127,12 @@ data Region = Region
 	{ regionContent :: B.ByteString
 	, regionHeight :: (Width -> Height)
 	-- ^ Function from console width to the height of this region
-	, consoleRegion :: ConsoleRegion
+	, regionLayout :: RegionLayout
 	}
 
 instance Eq Region where
-	a == b = regionContent a == regionContent b && consoleRegion a == consoleRegion b
+	a == b = regionContent a == regionContent b
+		&& regionLayout a == regionLayout b
 
 type RegionList = TMVar [ConsoleRegionHandle]
 
@@ -144,11 +156,16 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Sets the value to display within a console region.
 --
--- It's up to you to ensure that the values that are displayed fit
--- within their region. Trying to display a line that is longer than
--- the console is wide will result in garbled output. It's fine to
--- embed '\r' within the value to return to the start of the line,
--- or even to include other escape sequences.
+-- It's fine for the value to be longer than the terminal is wide.
+-- Regions are laid out according to the size of their contents,
+-- and expand to multiple lines if necessary.
+--
+-- The value of a `Linear` region can contain newlines ('\n').
+-- And it's ok to include ANSI escape sequences for changing colors,
+-- or setting the terminal title. However, ANSI cursor movement sequences
+-- will mess up the  layouts of regions, '\r' is not handled, and
+-- other control characters or ANSI codes may confuse the region
+-- display. Caveat emptor.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
@@ -174,24 +191,24 @@ modifyRegion r f = r { regionContent = c, regionHeight = calcRegionHeight c }
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
-withConsoleRegion :: (MonadIO m, MonadMask m) => ConsoleRegion -> (ConsoleRegionHandle -> m a) -> m a
-withConsoleRegion r = bracketIO (openConsoleRegion r) closeConsoleRegion
+withConsoleRegion :: (MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegionHandle -> m a) -> m a
+withConsoleRegion l = bracketIO (openConsoleRegion l) closeConsoleRegion
 
 -- | Opens a new console region for output.
-openConsoleRegion :: ConsoleRegion -> IO ConsoleRegionHandle
+openConsoleRegion :: RegionLayout -> IO ConsoleRegionHandle
 openConsoleRegion = atomically . openConsoleRegionSTM
 
 -- | STM version of `openConsoleRegion`. Allows atomically opening multiple
 -- regions at the same time, which guarantees they are on adjacent lines.
 --
 -- > [r1, r2, r3] <- atomically $
--- >	replicateM 3 (openConsoleRegionSTM ConsoleLine)
-openConsoleRegionSTM :: ConsoleRegion -> STM ConsoleRegionHandle
-openConsoleRegionSTM cr = do
+-- >	replicateM 3 (openConsoleRegionSTM Linear)
+openConsoleRegionSTM :: RegionLayout -> STM ConsoleRegionHandle
+openConsoleRegionSTM ly = do
 	let r = Region
 		{ regionContent = mempty
 		, regionHeight = calcRegionHeight mempty
-		, consoleRegion = cr
+		, regionLayout = ly
 		}
 	h <- ConsoleRegionHandle <$> newTVar r
 	v <- tryTakeTMVar regionList

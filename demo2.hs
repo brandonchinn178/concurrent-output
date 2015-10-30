@@ -17,7 +17,7 @@ main = displayConsoleRegions $ mapConcurrently id
 
 spinner :: Int -> Int -> String -> (ConsoleRegionHandle -> String -> IO ()) -> [s] -> (String -> [s] -> String) -> IO ()
 spinner cycles delay title updater source f =
-	withConsoleRegion ConsoleLine $ \r -> do
+	withConsoleRegion Linear $ \r -> do
 		setConsoleRegion r title'
 		mapM_ (go r) (zip [1..cycles] sourcestream)
 		finishConsoleRegion r ("Enough " ++ title)
