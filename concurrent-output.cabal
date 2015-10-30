@@ -12,8 +12,9 @@ Category: User Interfaces
 Synopsis: Ungarble output from several threads
 Description:
  Provides a simple interface for writing concurrent programs that
- need to output a lot of status messages to the console, and/or run
- concurrent external commands that output to the console.
+ need to output a lot of status messages to the console, or display
+ multiple progress bars for different activities at the same time,
+ or concurrently run external commands that output to the console.
 Extra-Source-Files:
   CHANGELOG
 
