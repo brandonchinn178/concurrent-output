@@ -81,6 +81,7 @@ module System.Console.Regions (
 
 import Data.Monoid
 import Data.String
+import qualified Data.ByteString as B
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -88,9 +89,11 @@ import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
 import System.Console.ANSI
+import qualified System.Console.Terminal.Size as Console
 import System.IO
 import System.IO.Unsafe (unsafePerformIO)
-import qualified Data.ByteString as B
+import System.Posix.Signals
+import System.Posix.Signals.Exts
 
 import System.Console.Concurrent
 import Utility.Monad
@@ -234,34 +237,60 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 			waitTSem s
 			return s
 		isterm <- liftIO $ hSupportsANSI stdout
-		da <- async $ displayThread isterm endsignal
-		return (da, endsignal)
-	cleanup (da, endsignal) = liftIO $ do
+		cwidth <- atomically newEmptyTMVar
+		when isterm $
+			trackConsoleWidth cwidth
+		da <- async $ displayThread isterm cwidth endsignal
+		return (isterm, da, endsignal)
+	cleanup (isterm, da, endsignal) = liftIO $ do
 		atomically $ signalTSem endsignal
 		void $ wait da
-		atomically $ takeTMVar regionList
+		void $ atomically $ takeTMVar regionList
+		when isterm $
+			installResizeHandler Nothing
+
+trackConsoleWidth :: TMVar Int -> IO ()
+trackConsoleWidth cwidth = do
+	let getwidth = do
+		v <- Console.size
+		case v of
+			Nothing -> return ()
+			Just (Console.Window _height width) ->
+				atomically $ void $ do
+					void $ tryTakeTMVar cwidth
+					putTMVar cwidth width
+	getwidth
+	installResizeHandler $ Just getwidth
 
 data DisplayChange
 	= BufferChange [(StdHandle, OutputBuffer)]
 	| RegionChange RegionSnapshot
+	| TerminalResize (Maybe Int)
 	| EndSignal ()
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region])
+type RegionSnapshot = ([ConsoleRegionHandle], [Region], Maybe Int)
 
-displayThread :: Bool -> TSem -> IO ()
-displayThread isterm endsignal = go ([], [])
+displayThread :: Bool -> TMVar Int -> TSem -> IO ()
+displayThread isterm cwidth endsignal = do
+	origwidth <- atomically $ tryReadTMVar cwidth
+	go ([], [], origwidth)
   where
-	go origsnapshot@(orighandles, origregions) = do
+	go origsnapshot@(orighandles, origregions, origwidth) = do
+		let waitwidthchange = do
+			v <- tryReadTMVar cwidth
+			if v == origwidth then retry else return v
 		change <- atomically $
 			(RegionChange <$> regionWaiter origsnapshot)
 				`orElse`
-			(RegionChange <$> regionListWaiter orighandles)
+			(RegionChange <$> regionListWaiter origsnapshot)
 				`orElse`
 			(BufferChange <$> outputBufferWaiterSTM waitCompleteLines)
 				`orElse`
+			(TerminalResize <$> waitwidthchange)
+				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of
-			RegionChange snapshot@(_, regions) -> do
+			RegionChange snapshot@(_, regions, _) -> do
 				when isterm $
 					changedRegions origregions regions
 				go snapshot
@@ -269,26 +298,32 @@ displayThread isterm endsignal = go ([], [])
 				inAreaAbove isterm origregions $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot
+			TerminalResize width -> do
+				when isterm $
+					-- force redraw of all regions
+					inAreaAbove isterm origregions $
+						return ()
+				go (orighandles, origregions, width)
 			EndSignal () -> return ()
 
 readRegions :: [ConsoleRegionHandle] -> STM [Region]
 readRegions = mapM (\(ConsoleRegionHandle h) -> readTVar h)
 
 -- Wait for any changes to the region list, eg adding or removing a handle.
-regionListWaiter :: [ConsoleRegionHandle] -> STM RegionSnapshot
-regionListWaiter orighandles = do
+regionListWaiter :: RegionSnapshot -> STM RegionSnapshot
+regionListWaiter (orighandles, _origregions, origwidth) = do
 	handles <- readTMVar regionList
 	if handles == orighandles
 		then retry
-		else (handles,) <$> readRegions handles
+		else (handles,,origwidth) <$> readRegions handles
 		
 -- Wait for any changes to any of the regions currently in the region list.
-regionWaiter :: ([ConsoleRegionHandle], [Region]) -> STM RegionSnapshot
-regionWaiter (orighandles, origregions) = do
+regionWaiter :: RegionSnapshot -> STM RegionSnapshot
+regionWaiter (orighandles, origregions, origwidth) = do
 	rs <- readRegions orighandles
 	if rs == origregions
 		then retry
-		else return (orighandles, rs)
+		else return (orighandles, rs, origwidth)
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time! The only particularly
@@ -371,3 +406,7 @@ displayRegions :: [Region] -> IO ()
 displayRegions = mapM_ $ \r -> do
 	B.hPut stdout (regionContent r)
 	putChar '\n'
+
+installResizeHandler :: Maybe (IO ()) -> IO ()
+installResizeHandler h = void $
+	installHandler windowChange (maybe Default Catch h) Nothing
