@@ -75,7 +75,6 @@ import Data.List
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
-import Control.Concurrent
 import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
@@ -106,19 +105,14 @@ data Region = Region
 type RegionList = TMVar [ConsoleRegionHandle]
 
 -- | A shared global list of regions.
-{-# NOINLINE globalRegionList #-}
-globalRegionList :: MVar RegionList
-globalRegionList = unsafePerformIO $ 
-	newMVar =<< newEmptyTMVarIO
-
--- | Gets the global RegionList
-getRegionList :: IO RegionList
-getRegionList = readMVar globalRegionList
+{-# NOINLINE regionList #-}
+regionList :: RegionList
+regionList = unsafePerformIO newEmptyTMVarIO
 
 -- | The RegionList TMVar is left empty when `displayConsoleRegions`
 -- is not running.
 regionDisplayEnabled :: IO Bool
-regionDisplayEnabled = not <$> (atomically . isEmptyTMVar =<< getRegionList)
+regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Sets the value to display within a console region.
 --
@@ -149,42 +143,38 @@ withConsoleRegion r a = bracketIO (openConsoleRegion r) closeConsoleRegion (cons
 
 -- | Opens a new console region for output.
 openConsoleRegion :: ConsoleRegion -> IO ConsoleRegionHandle
-openConsoleRegion cr = do
-	rl <- getRegionList
-	atomically $ do
-		let r = Region
-			{ regionActive = True
-			, regionContent = mempty
-			, consoleRegion = cr
-			}
-		h <- ConsoleRegionHandle <$> newTVar r
-		v <- tryTakeTMVar rl
-		case v of
-			Just l -> do
-				putTMVar rl (h:l)
-				return h
-			-- displayConsoleRegions is not active, so
-			-- it's not put on any list, and won't display
-			Nothing -> return h
+openConsoleRegion cr = atomically $ do
+	let r = Region
+		{ regionActive = True
+		, regionContent = mempty
+		, consoleRegion = cr
+		}
+	h <- ConsoleRegionHandle <$> newTVar r
+	v <- tryTakeTMVar regionList
+	case v of
+		Just l -> do
+			putTMVar regionList (h:l)
+			return h
+		-- displayConsoleRegions is not active, so
+		-- it's not put on any list, and won't display
+		Nothing -> return h
 
 -- | Closes a console region. Once closed, the region is removed from the
 -- display.
 closeConsoleRegion :: ConsoleRegionHandle -> IO ()
-closeConsoleRegion h@(ConsoleRegionHandle tv) = do
-	rl <- getRegionList
-	atomically $ do
-		removeHandle rl h
-		r <- readTVar tv
-		let !r' = r { regionActive = False }
-		writeTVar tv r'
+closeConsoleRegion h@(ConsoleRegionHandle tv) = atomically $ do
+	removeHandle h
+	r <- readTVar tv
+	let !r' = r { regionActive = False }
+	writeTVar tv r'
 
-removeHandle :: RegionList -> ConsoleRegionHandle -> STM ()
-removeHandle rl h = do
-	v <- tryTakeTMVar rl
+removeHandle :: ConsoleRegionHandle -> STM ()
+removeHandle h = do
+	v <- tryTakeTMVar regionList
 	case v of
 		Just l ->
 			let !l' = filter (/= h) l
-			in putTMVar rl l'
+			in putTMVar regionList l'
 		_ -> return ()
 
 -- | Closes the console region and displays the passed value in the
@@ -192,12 +182,11 @@ removeHandle rl h = do
 finishConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 finishConsoleRegion h@(ConsoleRegionHandle tv) v = do
 	let output = toOutput v
-	rl <- getRegionList
 	displayimmediate <- atomically $ do
 		r <- readTVar tv
 		let !r' = r { regionContent = output, regionActive = False }
 		writeTVar tv r'
-		l <- fromMaybe [] <$> tryReadTMVar rl
+		l <- fromMaybe [] <$> tryReadTMVar regionList
 		return $ not (regionActive r) || h `notElem` l
 	-- If the console region was not active, or is not in the region
 	-- list, the displayThread won't handle displaying the output,
@@ -221,42 +210,39 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 	)
   where
 	setup = liftIO $ do
-		r <- getRegionList
-		atomically $ putTMVar r []
+		atomically $ putTMVar regionList []
 		endsignal <- atomically $ do
 			s <- newTSem 1
 			waitTSem s
 			return s
-		bufferwaiter <- mkOutputBufferWaiter
 		isterm <- liftIO $ hSupportsANSI stdout
-		da <- async $ displayThread isterm r bufferwaiter endsignal
+		da <- async $ displayThread isterm endsignal
 		return (da, endsignal)
 	cleanup (da, endsignal) = liftIO $ do
 		atomically $ signalTSem endsignal
 		void $ wait da
-		r <- getRegionList
-		atomically $ takeTMVar r
+		atomically $ takeTMVar regionList
 
 data DisplayChange
 	= BufferChange OutputBuffer
 	| RegionChange RegionSnapshot
 	| EndSignal ()
 
-displayThread :: Bool -> RegionList -> STM OutputBuffer -> TSem -> IO ()
-displayThread isterm rl bufferwaiter endsignal = go ([], [])
+displayThread :: Bool -> TSem -> IO ()
+displayThread isterm endsignal = go ([], [])
   where
 	go (orighandles, origregions) = do
 		change <- atomically $
 			(RegionChange <$> regionWaiter (orighandles, origregions))
 				`orElse`
-			(RegionChange <$> regionListWaiter rl orighandles)
+			(RegionChange <$> regionListWaiter orighandles)
 				`orElse`
-			(BufferChange <$> bufferwaiter)
+			(BufferChange <$> outputBufferWaiter)
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of
 			RegionChange (handles, regions) ->
-				go =<< changedRegions rl
+				go =<< changedRegions
 					(orighandles, origregions)
 					(handles, regions)
 			BufferChange buffer -> do
@@ -269,9 +255,9 @@ readRegions :: [ConsoleRegionHandle] -> STM [Region]
 readRegions = mapM (\(ConsoleRegionHandle h) -> readTVar h)
 
 -- Wait for any changes to the region list, eg adding or removing a handle.
-regionListWaiter :: RegionList -> [ConsoleRegionHandle] -> STM RegionSnapshot
-regionListWaiter rl orighandles = do
-	handles <- readTMVar rl
+regionListWaiter :: [ConsoleRegionHandle] -> STM RegionSnapshot
+regionListWaiter orighandles = do
+	handles <- readTMVar regionList
 	if handles == orighandles
 		then retry
 		else (handles,) <$> readRegions handles
@@ -290,8 +276,8 @@ type RegionSnapshot = ([ConsoleRegionHandle], [Region])
 -- pretty efficient, most of the time! The only particularly
 -- expensive part is removing a region, which typically reorders
 -- the regions and so requires redrawing them all.
-changedRegions :: RegionList -> RegionSnapshot -> RegionSnapshot -> IO RegionSnapshot
-changedRegions regionlist (_orighandles, origregions) (handles, regions)
+changedRegions :: RegionSnapshot -> RegionSnapshot -> IO RegionSnapshot
+changedRegions (_orighandles, origregions) (handles, regions)
 	-- XXX this is not quite right; closed regions are also inactive,
 	-- so are handled here and not in the "otherwise" case below.
 	-- Also, it's possible for a single refresh to have both closed
@@ -301,7 +287,7 @@ changedRegions regionlist (_orighandles, origregions) (handles, regions)
 	| not (null inactiveregions) = do
 		-- Some regions became inactive; display them above the
 		-- active regions in the scrolling area.
-		atomically $ mapM_ (removeHandle regionlist) inactivehandles
+		atomically $ mapM_ removeHandle inactivehandles
 		diffUpdate origregions (activeregions ++ inactiveregions)
 		done
 	| delta == 0 = do

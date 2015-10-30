@@ -25,7 +25,7 @@ module System.Console.Concurrent (
 	flushConcurrentOutput,
 	lockOutput,
 	OutputBuffer,
-	mkOutputBufferWaiter,
+	outputBufferWaiter,
 	emitOutputBuffer
 ) where
 
@@ -62,16 +62,11 @@ data Lock = Locked
 
 -- | A shared global variable for the OutputHandle.
 {-# NOINLINE globalOutputHandle #-}
-globalOutputHandle :: MVar OutputHandle
-globalOutputHandle = unsafePerformIO $ 
-	newMVar =<< OutputHandle
-		<$> newEmptyTMVarIO
-		<*> newTMVarIO []
-		<*> newTMVarIO S.empty
-
--- | Gets the global OutputHandle.
-getOutputHandle :: IO OutputHandle
-getOutputHandle = readMVar globalOutputHandle
+globalOutputHandle :: OutputHandle
+globalOutputHandle = unsafePerformIO $ OutputHandle
+	<$> newEmptyTMVarIO
+	<*> newTMVarIO []
+	<*> newTMVarIO S.empty
 
 -- | Holds a lock while performing an action. This allows the action to
 -- perform its own output to the console, without using functions from this
@@ -93,9 +88,7 @@ tryTakeOutputLock :: IO Bool
 tryTakeOutputLock = takeOutputLock' False
 
 withLock :: (TMVar Lock -> STM a) -> IO a
-withLock a = do
-	lck <- outputLock <$> getOutputHandle
-	atomically (a lck)
+withLock a = atomically $ a (outputLock globalOutputHandle)
 
 takeOutputLock' :: Bool -> IO Bool
 takeOutputLock' block = do
@@ -112,8 +105,8 @@ takeOutputLock' block = do
 				putTMVar l Locked
 				return True
 	when locked $ do
-		bv <- outputBuffer <$> getOutputHandle
-		buf <- atomically $ swapTMVar bv []
+		buf <- atomically $
+			swapTMVar (outputBuffer globalOutputHandle) []
 		emitOutputBuffer stdout buf
 	return locked
 
@@ -137,7 +130,7 @@ withConcurrentOutput a = a `finally` liftIO flushConcurrentOutput
 flushConcurrentOutput :: IO ()
 flushConcurrentOutput = do
 	-- Wait for all outputThreads to finish.
-	v <- outputThreads <$> getOutputHandle
+	let v = outputThreads globalOutputHandle
 	atomically $ do
 		r <- takeTMVar v
 		if r == S.empty
@@ -178,7 +171,7 @@ outputConcurrent v = bracket setup cleanup go
 		B.hPut stdout (toOutput v)
 		hFlush stdout
 	go False = do
-		bv <- outputBuffer <$> getOutputHandle
+		let bv = outputBuffer globalOutputHandle
 		oldbuf <- atomically $ takeTMVar bv
 		newbuf <- addOutputBuffer (Output (toOutput v)) oldbuf
 		atomically $ putTMVar bv newbuf
@@ -300,7 +293,7 @@ outputDrainer ss fromh buf bufsig
 bufferWriter :: [(Handle, MVar OutputBuffer, TMVar ())] -> IO ()
 bufferWriter ts = do
 	worker <- async $ void $ lockOutput $ mapConcurrently go ts
-	v <- outputThreads <$> getOutputHandle
+	let v = outputThreads globalOutputHandle
 	atomically $ do
 		s <- takeTMVar v
 		putTMVar v (S.insert worker s)
@@ -346,21 +339,21 @@ addOutputBuffer (Output b) buf
 		_ -> Nothing
 addOutputBuffer v buf = return (v:buf)
 
--- | Returns a STM action that waits for some buffered output to become
+-- | A STM action that waits for some buffered output to become
 -- available, and returns it.
 --
 -- This will prevent it from being displayed in the usual way, so you'll
 -- need to use `emitOutputBuffer` to display it yourself.
-mkOutputBufferWaiter :: IO (STM OutputBuffer)
-mkOutputBufferWaiter = do
-	bv <- outputBuffer <$> getOutputHandle
-	return $ do
-		b <- takeTMVar bv
-		if b == []
-			then retry
-			else do
-				putTMVar bv []
-				return b
+outputBufferWaiter :: STM OutputBuffer
+outputBufferWaiter = do
+	b <- takeTMVar bv
+	if b == []
+		then retry
+		else do
+			putTMVar bv []
+			return b
+  where
+	bv = outputBuffer globalOutputHandle
 
 -- | Emits the content of the OutputBuffer to the Handle.
 --
