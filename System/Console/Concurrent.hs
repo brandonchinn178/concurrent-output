@@ -46,7 +46,6 @@ import Data.Maybe
 import Data.List
 import Data.Monoid
 import qualified System.Process as P
-import qualified Data.Set as S
 import qualified Data.ByteString as B
 import qualified Data.Text as T
 import Data.Text.Encoding (encodeUtf8)
@@ -57,7 +56,7 @@ import Utility.Exception
 data OutputHandle = OutputHandle
 	{ outputLock :: TMVar Lock
 	, outputBuffer :: TMVar OutputBuffer
-	, outputThreads :: TMVar (S.Set (Async ()))
+	, outputThreads :: TMVar Integer
 	}
 
 data Lock = Locked
@@ -68,7 +67,7 @@ globalOutputHandle :: OutputHandle
 globalOutputHandle = unsafePerformIO $ OutputHandle
 	<$> newEmptyTMVarIO
 	<*> newTMVarIO []
-	<*> newTMVarIO S.empty
+	<*> newTMVarIO 0
 
 -- | Holds a lock while performing an action. This allows the action to
 -- perform its own output to the console, without using functions from this
@@ -135,7 +134,7 @@ flushConcurrentOutput = do
 	let v = outputThreads globalOutputHandle
 	atomically $ do
 		r <- takeTMVar v
-		if r == S.empty
+		if r <= 0
 			then putTMVar v r
 			else retry
 	-- Take output lock to ensure that nothing else is currently
@@ -207,7 +206,7 @@ waitForProcessConcurrent h = do
 -- or because `outputConcurrent` is being called at the same time),
 -- the process is instead run with its stdout and stderr
 -- redirected to a buffer. The buffered output will be displayed as soon
--- as the output lock becomes free.
+-- as the output lock becomes free, or after the command has finished.
 createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle) 
 createProcessConcurrent p
 	| willOutput (P.std_out p) || willOutput (P.std_err p) =
@@ -237,7 +236,9 @@ createProcessConcurrent p
 			{ P.std_out = rediroutput (P.std_out p) toouth
 			, P.std_err = rediroutput (P.std_err p) toerrh
 			}
+		registerOutputThread
 		r <- P.createProcess p'
+			`onException` unregisterOutputThread
 		outbuf <- setupOutputBuffer stdout toouth (P.std_out p) fromouth
 		errbuf <- setupOutputBuffer stderr toerrh (P.std_err p) fromerrh
 		void $ async $ bufferWriter [outbuf, errbuf]
@@ -255,22 +256,27 @@ willOutput _ = False
 type OutputBuffer = [OutputBufferedActivity]
 
 data OutputBufferedActivity
-	= ReachedEnd
-	| Output B.ByteString
+	= Output B.ByteString
 	| InTempFile FilePath
 	deriving (Eq)
 
-setupOutputBuffer :: Handle -> Handle -> P.StdStream -> Handle -> IO (Handle, MVar OutputBuffer, TMVar ())
+data AtEnd = AtEnd
+	deriving Eq
+
+data BufSig = BufSig
+
+setupOutputBuffer :: Handle -> Handle -> P.StdStream -> Handle -> IO (Handle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)
 setupOutputBuffer h toh ss fromh = do
 	hClose toh
 	buf <- newMVar []
 	bufsig <- atomically newEmptyTMVar
-	void $ async $ outputDrainer ss fromh buf bufsig
-	return (h, buf, bufsig)
+	bufend <- atomically newEmptyTMVar
+	void $ async $ outputDrainer ss fromh buf bufsig bufend
+	return (h, buf, bufsig, bufend)
 
 -- Drain output from the handle, and buffer it.
-outputDrainer :: P.StdStream -> Handle -> MVar OutputBuffer -> TMVar () -> IO ()
-outputDrainer ss fromh buf bufsig
+outputDrainer :: P.StdStream -> Handle -> MVar OutputBuffer -> TMVar BufSig -> TMVar AtEnd -> IO ()
+outputDrainer ss fromh buf bufsig bufend
 	| willOutput ss = go
 	| otherwise = atend
   where
@@ -283,36 +289,47 @@ outputDrainer ss fromh buf bufsig
 				go
 			_ -> atend
 	atend = do
-		modifyMVar_ buf $ pure . (ReachedEnd :)
-		changed
+		atomically $ putTMVar bufend AtEnd
 		hClose fromh
 	changed = atomically $ do
 		void $ tryTakeTMVar bufsig
-		putTMVar bufsig ()
+		putTMVar bufsig BufSig
+
+registerOutputThread :: IO ()
+registerOutputThread = do
+	hFlush stdout
+	let v = outputThreads globalOutputHandle
+	atomically $ putTMVar v . succ =<< takeTMVar v
+	
+unregisterOutputThread :: IO ()
+unregisterOutputThread = do
+	hFlush stdout
+	let v = outputThreads globalOutputHandle
+	atomically $ putTMVar v . pred =<< takeTMVar v
 
 -- Wait to lock output, and once we can, display everything 
 -- that's put into the buffers, until the end.
-bufferWriter :: [(Handle, MVar OutputBuffer, TMVar ())] -> IO ()
+--
+-- If end is reached before lock is taken, instead add the command's buffer
+-- to the global outputBuffer.
+bufferWriter :: [(Handle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)] -> IO ()
 bufferWriter ts = do
 	worker <- async $ void $ lockOutput $ mapConcurrently go ts
-	let v = outputThreads globalOutputHandle
-	atomically $ do
-		s <- takeTMVar v
-		putTMVar v (S.insert worker s)
 	void $ async $ do
 		void $ waitCatch worker
-		atomically $ do
-			s <- takeTMVar v
-			putTMVar v (S.delete worker s)
+		unregisterOutputThread
   where
-	go v@(outh, buf, bufsig) = do
-		void $ atomically $ takeTMVar bufsig
+	go v@(outh, buf, bufsig, bufend) = do
+		change <- atomically $
+			(Right <$> takeTMVar bufsig)
+				`orElse`
+			(Left <$> takeTMVar bufend)
 		l <- takeMVar buf
 		putMVar buf []
 		emitOutputBuffer outh l
-		if any (== ReachedEnd) l
-			then return ()
-			else go v
+		case change of
+			Right BufSig -> go v
+			Left AtEnd -> return ()
 
 -- Adds a value to the OutputBuffer. When adding Output to a Handle,
 -- it's cheaper to combine it with any already buffered Output to that
@@ -382,4 +399,3 @@ emitOutputBuffer outh l = forM_ (reverse l) $ \ba -> case ba of
 	InTempFile tmp -> do
 		B.hPut outh =<< B.readFile tmp
 		void $ tryWhenExists $ removeFile tmp
-	ReachedEnd -> return ()

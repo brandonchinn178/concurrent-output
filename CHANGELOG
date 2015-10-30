@@ -3,6 +3,8 @@ concurrent-output (1.1.0) UNRELEASED; urgency=medium
   * Renamed module.
   * Incorporated console region support, based on Joachim Breitner's
     concurrentoutput library.
+  * Fix race that sometimes prevented a concurrent processes's output from
+    being displayed as program shut down.
 
  -- Joey Hess <id@joeyh.name>  Thu, 29 Oct 2015 16:29:36 -0400
 
