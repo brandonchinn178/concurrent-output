@@ -31,7 +31,7 @@
 -- >   where
 -- > 	basemsg = "Download " ++ show n
 -- >	go c r
--- >		| c < 1 = finishConsoleRegion r (basemsg ++ " done!\n")
+-- >		| c < 1 = finishConsoleRegion r (basemsg ++ " done!")
 -- > 		| otherwise = do
 -- > 			threadDelay 1000000
 -- > 			appendConsoleRegion r " ... "
@@ -72,6 +72,7 @@ module System.Console.Regions (
 ) where
 
 import Data.Monoid
+import Data.String
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -143,8 +144,8 @@ appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
-withConsoleRegion :: (MonadIO m, MonadMask m) => ConsoleRegion -> m a -> m a
-withConsoleRegion r a = bracketIO (openConsoleRegion r) closeConsoleRegion (const a)
+withConsoleRegion :: (MonadIO m, MonadMask m) => ConsoleRegion -> (ConsoleRegionHandle -> m a) -> m a
+withConsoleRegion r = bracketIO (openConsoleRegion r) closeConsoleRegion
 
 -- | Opens a new console region for output.
 openConsoleRegion :: ConsoleRegion -> IO ConsoleRegionHandle
@@ -193,7 +194,7 @@ finishConsoleRegion h = atomically . finishConsoleRegionSTM h
 finishConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 finishConsoleRegionSTM h v = do
 	closeConsoleRegionSTM h
-	bufferOutputSTM v
+	bufferOutputSTM (toOutput v <> fromString "\n")
 
 -- | Handles all display for the other functions in this module.
 --
@@ -334,8 +335,9 @@ changeOffsets ((r, changed):rs) n c
 	| changed = changeOffsets rs 1 ((r, n):c)
 	| otherwise = changeOffsets rs (succ n) c
 
--- Move cursor up past the regions, performs some output there,
--- and then redraw all the regions below.
+-- Move cursor up before the regions, performs some output there,
+-- which will scroll down and overwrite the regions, so 
+-- redraws all the regions below.
 inAreaAbove :: [Region] -> IO () -> IO ()
 inAreaAbove regions outputter = do
 	unless (null regions) $

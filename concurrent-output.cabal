@@ -17,6 +17,8 @@ Description:
  or concurrently run external commands that output to the console.
 Extra-Source-Files:
   CHANGELOG
+  demo.hs
+  demo2.hs
 
 Library
   GHC-Options: -Wall -fno-warn-tabs -O2
