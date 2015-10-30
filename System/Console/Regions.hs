@@ -18,10 +18,8 @@
 -- > import System.Console.Concurrent
 -- > import System.Console.Regions
 -- > 
--- > main = displayConsoleRegions $
--- > 	mapConcurrently download [1..5]
--- > 		`concurrently`
--- > 	mapM_ message [1..5]
+-- > main = displayConsoleRegions $ do
+-- > 	mapConcurrently download [1..5] `concurrently` mapM_ message [1..10]
 -- > 
 -- > message :: Int -> IO ()
 -- > message n = do
@@ -262,9 +260,8 @@ displayThread isterm rl bufferwaiter endsignal = go ([], [])
 					(orighandles, origregions)
 					(handles, regions)
 			BufferChange buffer -> do
-				-- cursorUpLine (length origregions)
-				-- emitOutputBuffer stdout buffer
-				-- displayRegions (zip origregions (repeat True))
+				inAreaAbove origregions $
+					emitOutputBuffer stdout buffer
 				go (orighandles, origregions)
 			EndSignal () -> return ()
 
@@ -295,6 +292,12 @@ type RegionSnapshot = ([ConsoleRegionHandle], [Region])
 -- the regions and so requires redrawing them all.
 changedRegions :: RegionList -> RegionSnapshot -> RegionSnapshot -> IO RegionSnapshot
 changedRegions regionlist (_orighandles, origregions) (handles, regions)
+	-- XXX this is not quite right; closed regions are also inactive,
+	-- so are handled here and not in the "otherwise" case below.
+	-- Also, it's possible for a single refresh to have both closed
+	-- some region, and inactivated a different region, and so 
+	-- need to perform a combination of the 2 things to update the
+	-- display..
 	| not (null inactiveregions) = do
 		-- Some regions became inactive; display them above the
 		-- active regions in the scrolling area.
@@ -312,16 +315,13 @@ changedRegions regionlist (_orighandles, origregions) (handles, regions)
 		-- the screen. (We can do this, because the cursor
 		-- is left below the first region.)
 		let newregions = reverse (take delta activeregions)
-		forM_ newregions $ \r -> do
-			B.hPut stdout (regionContent r)
-			putChar '\n'
+		displayRegions newregions
 		hFlush stdout
 		-- Some existing regions may have also changed..
 		let scrolledregions = newregions ++ origregions
 		diffUpdate scrolledregions activeregions
 		done
 	| otherwise = do
-		print "DISP!"
 		-- Some regions were removed. Move up that many lines,
 		-- clearing each line, and update any changed regions.
 		replicateM_ (abs delta) $ do
@@ -336,16 +336,18 @@ changedRegions regionlist (_orighandles, origregions) (handles, regions)
 	delta = length activeregions - length origregions
 	done = return (activehandles, activeregions)
 
+-- TODO Rather than writing the whole text of a region, find
+-- a more efficient update, reusing parts of the old content of the region.
 diffUpdate :: [Region] -> [Region] -> IO ()
-diffUpdate origregions regions = displayRegions (zip regions changed)
+diffUpdate origregions regions = updateRegions (zip regions changed)
   where
 	changed = map (uncurry (/=)) (zip regions origregions) ++ repeat True
 
 -- Displays regions that are paired with True, and skips over the rest.
 -- Cursor is assumed to be just below the line of the first region at the
 -- beginning, and is put back there at the end.
-displayRegions :: [(Region, Bool)] -> IO ()
-displayRegions l
+updateRegions :: [(Region, Bool)] -> IO ()
+updateRegions l
 	| null l' = noop
 	| otherwise = do
 		forM_ l' $ \(r, offset) -> do
@@ -364,3 +366,20 @@ changeOffsets [] _ c = reverse c
 changeOffsets ((r, changed):rs) n c
 	| changed = changeOffsets rs 1 ((r, n):c)
 	| otherwise = changeOffsets rs (succ n) c
+
+-- Move cursor up past the regions, performs some output there,
+-- and then redraw all the regions below.
+inAreaAbove :: [Region] -> IO () -> IO ()
+inAreaAbove regions outputter = do
+	unless (null regions) $
+		cursorUpLine (length regions)
+	clearFromCursorToScreenEnd
+	outputter
+	setCursorColumn 0 -- just in case the output lacked a newline
+	displayRegions (reverse regions)
+	hFlush stdout
+
+displayRegions :: [Region] -> IO ()
+displayRegions = mapM_ $ \r -> do
+	B.hPut stdout (regionContent r)
+	putChar '\n'
