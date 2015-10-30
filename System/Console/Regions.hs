@@ -4,8 +4,6 @@
 -- Copyright: 2013 Joey Hess <id@joeyh.name>
 -- License: BSD-2-clause
 -- 
--- This builds console regions on top of `System.Console.Concurrent`.
---
 -- Console regions are displayed near the bottom of the console, and can be
 -- updated concurrently by threads. Any other output displayed using
 -- `outputConcurrent` and `createProcessConcurrent`
@@ -61,11 +59,15 @@ module System.Console.Regions (
 	displayConsoleRegions,
 	ConsoleRegion(..),
 	ConsoleRegionHandle,
-	setConsoleRegion,
-	appendConsoleRegion,
 	withConsoleRegion,
 	openConsoleRegion,
+	openConsoleRegionSTM,
 	closeConsoleRegion,
+	closeConsoleRegionSTM,
+	setConsoleRegion,
+	setConsoleRegionSTM,
+	appendConsoleRegion,
+	appendConsoleRegionSTM,
 	finishConsoleRegion,
 ) where
 
@@ -122,7 +124,10 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 -- embed '\r' within the value to return to the start of the line,
 -- or even to include other escape sequences.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
-setConsoleRegion (ConsoleRegionHandle tv) v = atomically $ do
+setConsoleRegion v = atomically . setConsoleRegionSTM v
+
+setConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
+setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
 	let !r' = r { regionContent = toOutput v }
 	writeTVar tv r'
@@ -130,7 +135,10 @@ setConsoleRegion (ConsoleRegionHandle tv) v = atomically $ do
 -- | Appends the value to whatever was already on display within a console
 -- region.
 appendConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
-appendConsoleRegion (ConsoleRegionHandle tv) v = atomically $ do
+appendConsoleRegion v = atomically . appendConsoleRegionSTM v
+
+appendConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
+appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
 	let !c = regionContent r <> toOutput v
 	let !r' = r { regionContent = c }
@@ -143,7 +151,15 @@ withConsoleRegion r a = bracketIO (openConsoleRegion r) closeConsoleRegion (cons
 
 -- | Opens a new console region for output.
 openConsoleRegion :: ConsoleRegion -> IO ConsoleRegionHandle
-openConsoleRegion cr = atomically $ do
+openConsoleRegion = atomically . openConsoleRegionSTM
+
+-- | STM version of `openConsoleRegion`. Allows atomically opening multiple
+-- regions at the same time, which guarantees they are on adjacent lines.
+--
+-- > [r1, r2, r3] <- atomically $
+-- >	replicateM 3 (openConsoleRegionSTM ConsoleLine)
+openConsoleRegionSTM :: ConsoleRegion -> STM ConsoleRegionHandle
+openConsoleRegionSTM cr = do
 	let r = Region
 		{ regionActive = True
 		, regionContent = mempty
@@ -162,7 +178,10 @@ openConsoleRegion cr = atomically $ do
 -- | Closes a console region. Once closed, the region is removed from the
 -- display.
 closeConsoleRegion :: ConsoleRegionHandle -> IO ()
-closeConsoleRegion h@(ConsoleRegionHandle tv) = atomically $ do
+closeConsoleRegion = atomically . closeConsoleRegionSTM
+
+closeConsoleRegionSTM :: ConsoleRegionHandle -> STM ()
+closeConsoleRegionSTM h@(ConsoleRegionHandle tv) = do
 	removeHandle h
 	r <- readTVar tv
 	let !r' = r { regionActive = False }

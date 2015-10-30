@@ -34,6 +34,7 @@ Library
     , ansi-terminal (>= 0.6.0 && < 0.7.0)
   Exposed-Modules:
     System.Console.Concurrent
+    System.Console.Regions
   Other-Modules:
     Utility.Monad
     Utility.Data
