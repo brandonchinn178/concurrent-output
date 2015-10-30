@@ -56,19 +56,26 @@
 -- > Download 3 ... ...
 
 module System.Console.Regions (
+	-- * Initialization
 	displayConsoleRegions,
 	ConsoleRegion(..),
 	ConsoleRegionHandle,
 	withConsoleRegion,
 	openConsoleRegion,
-	openConsoleRegionSTM,
 	closeConsoleRegion,
-	closeConsoleRegionSTM,
+	-- * Output
 	setConsoleRegion,
-	setConsoleRegionSTM,
 	appendConsoleRegion,
-	appendConsoleRegionSTM,
 	finishConsoleRegion,
+	-- * STM interface
+	--
+	-- | These actions can be composed into a STM transation; 
+	-- once the transaction completes the console will be updated
+	-- a single time to reflect all the changes made.
+	openConsoleRegionSTM,
+	closeConsoleRegionSTM,
+	setConsoleRegionSTM,
+	appendConsoleRegionSTM,
 ) where
 
 import Data.Monoid
