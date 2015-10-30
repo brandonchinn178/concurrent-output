@@ -72,8 +72,6 @@ module System.Console.Regions (
 ) where
 
 import Data.Monoid
-import Data.Maybe
-import Data.List
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -99,8 +97,7 @@ newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
 	deriving (Eq)
 
 data Region = Region
-	{ regionActive :: Bool
-	, regionContent :: B.ByteString
+	{ regionContent :: B.ByteString
 	, consoleRegion :: ConsoleRegion
 	} deriving (Eq, Show)
 
@@ -124,7 +121,7 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 -- embed '\r' within the value to return to the start of the line,
 -- or even to include other escape sequences.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
-setConsoleRegion v = atomically . setConsoleRegionSTM v
+setConsoleRegion h = atomically . setConsoleRegionSTM h
 
 setConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
@@ -135,7 +132,7 @@ setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 -- | Appends the value to whatever was already on display within a console
 -- region.
 appendConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
-appendConsoleRegion v = atomically . appendConsoleRegionSTM v
+appendConsoleRegion h = atomically . appendConsoleRegionSTM h
 
 appendConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
@@ -161,8 +158,7 @@ openConsoleRegion = atomically . openConsoleRegionSTM
 openConsoleRegionSTM :: ConsoleRegion -> STM ConsoleRegionHandle
 openConsoleRegionSTM cr = do
 	let r = Region
-		{ regionActive = True
-		, regionContent = mempty
+		{ regionContent = mempty
 		, consoleRegion = cr
 		}
 	h <- ConsoleRegionHandle <$> newTVar r
@@ -181,14 +177,7 @@ closeConsoleRegion :: ConsoleRegionHandle -> IO ()
 closeConsoleRegion = atomically . closeConsoleRegionSTM
 
 closeConsoleRegionSTM :: ConsoleRegionHandle -> STM ()
-closeConsoleRegionSTM h@(ConsoleRegionHandle tv) = do
-	removeHandle h
-	r <- readTVar tv
-	let !r' = r { regionActive = False }
-	writeTVar tv r'
-
-removeHandle :: ConsoleRegionHandle -> STM ()
-removeHandle h = do
+closeConsoleRegionSTM h = do
 	v <- tryTakeTMVar regionList
 	case v of
 		Just l ->
@@ -199,19 +188,12 @@ removeHandle h = do
 -- | Closes the console region and displays the passed value in the
 -- scrolling area above the active console regions.
 finishConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
-finishConsoleRegion h@(ConsoleRegionHandle tv) v = do
-	let output = toOutput v
-	displayimmediate <- atomically $ do
-		r <- readTVar tv
-		let !r' = r { regionContent = output, regionActive = False }
-		writeTVar tv r'
-		l <- fromMaybe [] <$> tryReadTMVar regionList
-		return $ not (regionActive r) || h `notElem` l
-	-- If the console region was not active, or is not in the region
-	-- list, the displayThread won't handle displaying the output,
-	-- so do so now.
-	when displayimmediate $ 
-		outputConcurrent output
+finishConsoleRegion h = atomically . finishConsoleRegionSTM h
+
+finishConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
+finishConsoleRegionSTM h v = do
+	closeConsoleRegionSTM h
+	bufferOutputSTM v
 
 -- | Handles all display for the other functions in this module.
 --
@@ -247,27 +229,28 @@ data DisplayChange
 	| RegionChange RegionSnapshot
 	| EndSignal ()
 
+type RegionSnapshot = ([ConsoleRegionHandle], [Region])
+
 displayThread :: Bool -> TSem -> IO ()
 displayThread isterm endsignal = go ([], [])
   where
-	go (orighandles, origregions) = do
+	go origsnapshot@(orighandles, origregions) = do
 		change <- atomically $
-			(RegionChange <$> regionWaiter (orighandles, origregions))
+			(RegionChange <$> regionWaiter origsnapshot)
 				`orElse`
 			(RegionChange <$> regionListWaiter orighandles)
 				`orElse`
-			(BufferChange <$> outputBufferWaiter)
+			(BufferChange <$> outputBufferWaiterSTM)
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of
-			RegionChange (handles, regions) ->
-				go =<< changedRegions
-					(orighandles, origregions)
-					(handles, regions)
+			RegionChange snapshot@(_, regions) -> do
+				changedRegions origregions regions
+				go snapshot
 			BufferChange buffer -> do
 				inAreaAbove origregions $
 					emitOutputBuffer stdout buffer
-				go (orighandles, origregions)
+				go origsnapshot
 			EndSignal () -> return ()
 
 readRegions :: [ConsoleRegionHandle] -> STM [Region]
@@ -289,57 +272,36 @@ regionWaiter (orighandles, origregions) = do
 		then retry
 		else return (orighandles, rs)
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region])
-
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time! The only particularly
 -- expensive part is removing a region, which typically reorders
 -- the regions and so requires redrawing them all.
-changedRegions :: RegionSnapshot -> RegionSnapshot -> IO RegionSnapshot
-changedRegions (_orighandles, origregions) (handles, regions)
-	-- XXX this is not quite right; closed regions are also inactive,
-	-- so are handled here and not in the "otherwise" case below.
-	-- Also, it's possible for a single refresh to have both closed
-	-- some region, and inactivated a different region, and so 
-	-- need to perform a combination of the 2 things to update the
-	-- display..
-	| not (null inactiveregions) = do
-		-- Some regions became inactive; display them above the
-		-- active regions in the scrolling area.
-		atomically $ mapM_ removeHandle inactivehandles
-		diffUpdate origregions (activeregions ++ inactiveregions)
-		done
+changedRegions :: [Region] -> [Region] -> IO ()
+changedRegions origregions regions
 	| delta == 0 = do
 		-- The total number of regions is unchanged, so update
 		-- whichever ones have changed, and leave the rest as-is.
-		diffUpdate origregions activeregions
-		done
+		diffUpdate origregions regions
 	| delta > 0 = do
 		-- Added more regions, so output each, with a
 		-- newline, thus scrolling the old regions up
 		-- the screen. (We can do this, because the cursor
 		-- is left below the first region.)
-		let newregions = reverse (take delta activeregions)
+		let newregions = reverse (take delta regions)
 		displayRegions newregions
 		hFlush stdout
 		-- Some existing regions may have also changed..
 		let scrolledregions = newregions ++ origregions
-		diffUpdate scrolledregions activeregions
-		done
+		diffUpdate scrolledregions regions
 	| otherwise = do
 		-- Some regions were removed. Move up that many lines,
 		-- clearing each line, and update any changed regions.
 		replicateM_ (abs delta) $ do
 			cursorUpLine 1
 			clearLine
-		diffUpdate (drop (abs delta) origregions) activeregions
-		done
+		diffUpdate (drop (abs delta) origregions) regions
   where
-	(active, inactive) = partition (regionActive . snd) (zip handles regions)
-	(activehandles, activeregions) = unzip active
-	(inactivehandles, inactiveregions) = unzip inactive
-	delta = length activeregions - length origregions
-	done = return (activehandles, activeregions)
+	delta = length regions - length origregions
 
 -- TODO Rather than writing the whole text of a region, find
 -- a more efficient update, reusing parts of the old content of the region.

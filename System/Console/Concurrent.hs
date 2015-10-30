@@ -24,9 +24,11 @@ module System.Console.Concurrent (
 	waitForProcessConcurrent,
 	flushConcurrentOutput,
 	lockOutput,
+	-- * Low level access to the output buffer
 	OutputBuffer,
-	outputBufferWaiter,
-	emitOutputBuffer
+	bufferOutputSTM,
+	outputBufferWaiterSTM,
+	emitOutputBuffer,
 ) where
 
 import System.IO
@@ -339,13 +341,26 @@ addOutputBuffer (Output b) buf
 		_ -> Nothing
 addOutputBuffer v buf = return (v:buf)
 
+-- | Adds a value to the output buffer for later display.
+--
+-- Note that buffering large quantities of data this way will keep it
+-- resident in memory until it can be displayed. While `outputConcurrent`
+-- uses temp files if the buffer gets too big, this STM function cannot do
+-- so.
+bufferOutputSTM :: Outputable v => v -> STM ()
+bufferOutputSTM v = do
+	buf <- takeTMVar bv
+	putTMVar bv (Output (toOutput v) : buf)
+  where
+	bv = outputBuffer globalOutputHandle
+
 -- | A STM action that waits for some buffered output to become
 -- available, and returns it.
 --
 -- This will prevent it from being displayed in the usual way, so you'll
 -- need to use `emitOutputBuffer` to display it yourself.
-outputBufferWaiter :: STM OutputBuffer
-outputBufferWaiter = do
+outputBufferWaiterSTM :: STM OutputBuffer
+outputBufferWaiterSTM = do
 	b <- takeTMVar bv
 	if b == []
 		then retry
