@@ -21,11 +21,11 @@
 -- > main = displayConsoleRegions $
 -- > 	mapConcurrently download [1..5]
 -- > 		`concurrently`
--- > 	mapConcurrently message [1..5]
+-- > 	mapM_ message [1..5]
 -- > 
 -- > message :: Int -> IO ()
 -- > message n = do
--- > 	threadDelay 700000
+-- > 	threadDelay 500000
 -- > 	outputConcurrent ("Message " ++ show n ++ "\n")
 -- > 
 -- > download :: Int -> IO ()
@@ -58,8 +58,6 @@
 -- > Message 3
 -- > Download 2 ... ...
 -- > Download 3 ... ...
---
--- As another example, let's run "find" 
 
 module System.Console.Regions (
 	displayConsoleRegions,
@@ -73,16 +71,18 @@ module System.Console.Regions (
 	finishConsoleRegion,
 ) where
 
-import System.IO
 import Data.Monoid
 import Data.Maybe
 import Control.Monad
-import Control.Monad.IO.Class (liftIO, MonadIO)
 import Control.Applicative
-import System.IO.Unsafe (unsafePerformIO)
+import Control.Monad.IO.Class (liftIO, MonadIO)
 import Control.Concurrent
 import Control.Concurrent.STM
+import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
+import System.Console.ANSI
+import System.IO
+import System.IO.Unsafe (unsafePerformIO)
 import qualified Data.ByteString as B
 
 import System.Console.Concurrent
@@ -93,7 +93,7 @@ import Utility.Exception
 data ConsoleRegion
 	= ConsoleLine -- ^ one full line of the console
 	-- | ConsoleLinePart Int -- ^ part of a line, of a given width
-	deriving (Eq)
+	deriving (Eq, Show)
 
 newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
 	deriving (Eq)
@@ -102,7 +102,7 @@ data Region = Region
 	{ regionActive :: Bool
 	, regionContent :: B.ByteString
 	, consoleRegion :: ConsoleRegion
-	} deriving (Eq)
+	} deriving (Eq, Show)
 
 type RegionList = TMVar [ConsoleRegionHandle]
 
@@ -120,34 +120,6 @@ getRegionList = readMVar globalRegionList
 -- is not running.
 regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = not <$> (atomically . isEmptyTMVar =<< getRegionList)
-
--- | Handles all display for the other functions in this module.
---
--- Note that this uses `lockOutput`, so it takes over all output to the
--- console while the passed IO action is running. As well as displaying
--- the console regions, this handles display of anything buffered by
--- `outputConcurrent` and `createProcessConcurrent`.
---
--- When standard output is not a terminal, console regions are not
--- displayed.
-displayConsoleRegions :: (MonadIO m, MonadMask m) => m a -> m a
-displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
-	( a
-	, lockOutput $ bracket setup cleanup (const a)
-	)
-  where
-	setup = liftIO $ do
-		r <- getRegionList
-		atomically $ putTMVar r []
-		endsignal <- atomically newEmptyTMVar
-		bufferwaiter <- mkOutputBufferWaiter
-		da <- async (displayThread r bufferwaiter endsignal)
-		return (da, endsignal)
-	cleanup (da, endsignal) = liftIO $ do
-		atomically $ putTMVar endsignal ()
-		void $ wait da
-		r <- getRegionList
-		atomically $ takeTMVar r
 
 -- | Sets the value to display within a console region.
 --
@@ -179,7 +151,7 @@ withConsoleRegion r a = bracketIO (openConsoleRegion r) closeConsoleRegion (cons
 -- | Opens a new console region for output.
 openConsoleRegion :: ConsoleRegion -> IO ConsoleRegionHandle
 openConsoleRegion cr = do
-	tv <- getRegionList
+	rl <- getRegionList
 	atomically $ do
 		let r = Region
 			{ regionActive = True
@@ -187,10 +159,10 @@ openConsoleRegion cr = do
 			, consoleRegion = cr
 			}
 		h <- ConsoleRegionHandle <$> newTVar r
-		v <- tryReadTMVar tv
+		v <- tryTakeTMVar rl
 		case v of
 			Just l -> do
-				putTMVar tv (h:l)
+				putTMVar rl (h:l)
 				return h
 			-- displayConsoleRegions is not active, so
 			-- it's not put on any list, and won't display
@@ -202,7 +174,7 @@ closeConsoleRegion :: ConsoleRegionHandle -> IO ()
 closeConsoleRegion h@(ConsoleRegionHandle tv) = do
 	rl <- getRegionList
 	atomically $ do
-		v <- tryReadTMVar rl
+		v <- tryTakeTMVar rl
 		case v of
 			Just l ->
 				let !l' = filter (/= h) l
@@ -230,20 +202,45 @@ finishConsoleRegion h@(ConsoleRegionHandle tv) v = do
 	when displayimmediate $ 
 		outputConcurrent output
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region])
+-- | Handles all display for the other functions in this module.
+--
+-- Note that this uses `lockOutput`, so it takes over all output to the
+-- console while the passed IO action is running. As well as displaying
+-- the console regions, this handles display of anything buffered by
+-- `outputConcurrent` and `createProcessConcurrent`.
+--
+-- When standard output is not a terminal, console regions are not
+-- displayed.
+displayConsoleRegions :: (MonadIO m, MonadMask m) => m a -> m a
+displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
+	( a -- displayConsoleRegions is already running
+	, lockOutput $ bracket setup cleanup (const a)
+	)
+  where
+	setup = liftIO $ do
+		r <- getRegionList
+		atomically $ putTMVar r []
+		endsignal <- atomically $ do
+			s <- newTSem 1
+			waitTSem s
+			return s
+		bufferwaiter <- mkOutputBufferWaiter
+		isterm <- liftIO $ hIsTerminalDevice stdout
+		da <- async $ displayThread isterm r bufferwaiter endsignal
+		return (da, endsignal)
+	cleanup (da, endsignal) = liftIO $ do
+		atomically $ signalTSem endsignal
+		void $ wait da
+		r <- getRegionList
+		atomically $ takeTMVar r
 
 data DisplayChange
 	= BufferChange OutputBuffer
 	| RegionChange RegionSnapshot
 	| EndSignal ()
 
-displayThread :: RegionList -> STM OutputBuffer -> TMVar () -> IO ()
-displayThread r bufferwaiter endsignal = do
-	(orighandles, origregions) <- atomically $ do
-		hs <- readTMVar r
-		rs <- readRegions hs
-		return (hs, rs)
-	go (orighandles, origregions)
+displayThread :: Bool -> RegionList -> STM OutputBuffer -> TSem -> IO ()
+displayThread isterm r bufferwaiter endsignal = go ([], [])
   where
 	go (orighandles, origregions) = do
 		change <- atomically $
@@ -253,19 +250,79 @@ displayThread r bufferwaiter endsignal = do
 				`orElse`
 			(BufferChange <$> bufferwaiter)
 				`orElse`
-			(EndSignal <$> takeTMVar endsignal)
+			(EndSignal <$> waitTSem endsignal)
 		case change of
-			RegionChange (handles, regions) -> do
-				-- XXX redisplay the regions
-				go (handles, regions)
+			RegionChange (handles, regions) ->
+				go =<< displayChangedRegions
+					(orighandles, origregions)
+					(handles, regions)
 			BufferChange buffer -> do
-				-- XXX move to above regions and then:
-				emitOutputBuffer stdout buffer
-				-- XXX look for closed regions, remove from
-				-- list, and also emit them here
-				-- XXX then redisplay the regions
+				-- cursorUpLine (length origregions)
+				-- emitOutputBuffer stdout buffer
+				-- displayRegions (zip origregions (repeat True))
 				go (orighandles, origregions)
 			EndSignal () -> return ()
+
+type RegionSnapshot = ([ConsoleRegionHandle], [Region])
+
+displayChangedRegions :: RegionSnapshot -> RegionSnapshot -> IO RegionSnapshot
+displayChangedRegions (orighandles, origregions) (handles, regions) = do
+	-- look for inactive and/or removed regions, if any are
+	-- found, remove them from the list,
+	-- then move to above origregions, clear
+	-- below, emit the inactive (but not removed) regions,
+	-- then redisplay all active regions.
+	
+	case length regions - length origregions of
+		n | n == 0 -> do
+			-- Same number of regions, so update whichever ones
+			-- have changed, and leave the rest as-is.
+			updateInPlace origregions regions
+		  | n > 0 -> do
+			-- Added more regions, so output each, with a
+			-- newline, thus scrolling the old regions up
+			-- the screen. (We can do this, because the cursor
+			-- is left below the first region.)
+			let newregions = reverse (take n regions)
+			forM_ newregions $ \r -> do
+				B.hPut stdout (regionContent r)
+				putChar '\n'
+			hFlush stdout
+			-- Some existing regions may have also changed..
+			let scrolledregions = newregions ++ origregions
+			updateInPlace scrolledregions regions
+		  | otherwise -> noop -- removal handled above
+	
+	return (handles, regions)		
+
+updateInPlace :: [Region] -> [Region] -> IO ()
+updateInPlace origregions regions = displayRegions (zip regions changed)
+  where
+	changed = map (uncurry (/=)) (zip regions origregions) ++ repeat True
+
+-- Displays regions that are paired with True, and skips over the rest.
+-- Cursor is assumed to be just below the line of the first region at the
+-- beginning, and is put back there at the end.
+displayRegions :: [(Region, Bool)] -> IO ()
+displayRegions l
+	| null l' = noop
+	| otherwise = do
+		forM_ l' $ \(r, offset) -> do
+			cursorUpLine offset
+			clearLine
+			B.hPut stdout (regionContent r)
+			hFlush stdout
+		cursorDownLine (sum (map snd l'))
+		setCursorColumn 0
+		hFlush stdout
+  where
+	l' = changeOffsets l 1 []
+
+changeOffsets :: [(r, Bool)] -> Int -> [(r, Int)] -> [(r, Int)]
+changeOffsets [] _ c = reverse c
+changeOffsets ((r, changed):rs) n c
+	| changed = changeOffsets rs 1 ((r, n):c)
+	| otherwise = changeOffsets rs (succ n) c
 
 readRegions :: [ConsoleRegionHandle] -> STM [Region]
 readRegions = mapM (\(ConsoleRegionHandle h) -> readTVar h)
