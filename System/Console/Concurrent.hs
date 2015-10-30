@@ -314,12 +314,19 @@ unregisterOutputThread = do
 -- to the global outputBuffer.
 bufferWriter :: [(Handle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)] -> IO ()
 bufferWriter ts = do
-	worker <- async $ void $ lockOutput $ mapConcurrently go ts
+	activitysig <- atomically newEmptyTMVar
+	worker1 <- async $ lockOutput $
+		ifM (atomically $ tryPutTMVar activitysig ())
+			( void $ mapConcurrently displaybuf ts
+			, noop -- buffers already moved to global
+			)
+	worker2 <- async $ void $ globalbuf activitysig
 	void $ async $ do
-		void $ waitCatch worker
+		void $ waitCatch worker1
+		void $ waitCatch worker2
 		unregisterOutputThread
   where
-	go v@(outh, buf, bufsig, bufend) = do
+	displaybuf v@(outh, buf, bufsig, bufend) = do
 		change <- atomically $
 			(Right <$> takeTMVar bufsig)
 				`orElse`
@@ -328,8 +335,23 @@ bufferWriter ts = do
 		putMVar buf []
 		emitOutputBuffer outh l
 		case change of
-			Right BufSig -> go v
+			Right BufSig -> displaybuf v
 			Left AtEnd -> return ()
+	globalbuf activitysig = do
+		ok <- atomically $ do
+			-- signal we're going to handle it
+			-- (returns false if the displaybuf already did)
+			ok <- tryPutTMVar activitysig ()
+			-- wait for end of all buffers
+			when ok $
+				mapM_ (\(_outh, _buf, _bufsig, bufend) -> takeTMVar bufend) ts
+			return ok
+		when ok $ do
+			-- add all of the command's buffered output to the
+			-- global output buffer, atomically
+			ls <- forM ts $ \(outh, buf, _bufsig, _bufend) ->
+				takeMVar buf
+			atomically $ bufferOutputSTM' (concat ls)
 
 -- Adds a value to the OutputBuffer. When adding Output to a Handle,
 -- it's cheaper to combine it with any already buffered Output to that
@@ -365,9 +387,12 @@ addOutputBuffer v buf = return (v:buf)
 -- uses temp files if the buffer gets too big, this STM function cannot do
 -- so.
 bufferOutputSTM :: Outputable v => v -> STM ()
-bufferOutputSTM v = do
+bufferOutputSTM v = bufferOutputSTM' [Output (toOutput v)]
+
+bufferOutputSTM' :: OutputBuffer -> STM ()
+bufferOutputSTM' newbuf = do
 	buf <- takeTMVar bv
-	putTMVar bv (Output (toOutput v) : buf)
+	putTMVar bv (newbuf ++ buf)
   where
 	bv = outputBuffer globalOutputHandle
 
