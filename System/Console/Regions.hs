@@ -257,7 +257,7 @@ displayThread isterm endsignal = go ([], [])
 				`orElse`
 			(RegionChange <$> regionListWaiter orighandles)
 				`orElse`
-			(BufferChange <$> outputBufferWaiterSTM)
+			(BufferChange <$> outputBufferWaiterSTM waitCompleteLines)
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of

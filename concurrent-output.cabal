@@ -17,6 +17,7 @@ Description:
  or concurrently run external commands that output to the console.
 Extra-Source-Files:
   CHANGELOG
+  TODO
   demo.hs
   demo2.hs
   demo3.hs

@@ -17,6 +17,7 @@
 -- > 	createProcessConcurrent (proc "ls" [])
 
 module System.Console.Concurrent (
+	-- * Concurrent output
 	withConcurrentOutput,
 	Outputable(..),
 	outputConcurrent,
@@ -29,6 +30,8 @@ module System.Console.Concurrent (
 	StdHandle(..),
 	bufferOutputSTM,
 	outputBufferWaiterSTM,
+	waitAnyBuffer,
+	waitCompleteLines,
 	emitOutputBuffer,
 ) where
 
@@ -46,6 +49,7 @@ import Control.Concurrent.Async
 import Data.Maybe
 import Data.List
 import Data.Monoid
+import Data.Char
 import qualified System.Process as P
 import qualified Data.ByteString as B
 import qualified Data.Text as T
@@ -161,6 +165,9 @@ instance Outputable String where
 
 -- | Displays a value to stdout.
 --
+-- No newline is appended to the value, so if you want a newline, be sure
+-- to include it yourself.
+--
 -- Uses locking to ensure that the whole output occurs atomically
 -- even when other threads are concurrently generating output.
 --
@@ -273,7 +280,10 @@ bufferFor StdErr = errorBuffer globalOutputHandle
 
 data OutputBufferedActivity
 	= Output B.ByteString
-	| InTempFile FilePath
+	| InTempFile
+		{ tempFile :: FilePath
+		, endsInNewLine :: Bool
+		}
 	deriving (Eq)
 
 data AtEnd = AtEnd
@@ -384,9 +394,14 @@ addOutputBuffer (Output b) (OutputBuffer buf)
 	| otherwise = do
 		tmpdir <- getTemporaryDirectory
 		(tmp, h) <- openTempFile tmpdir "output.tmp"
+		let !endnl = endsNewLine b'
+		let i = InTempFile
+			{ tempFile = tmp
+			, endsInNewLine = endnl
+			}
 		B.hPut h b'
 		hClose h
-		return $ OutputBuffer (InTempFile tmp : other)
+		return $ OutputBuffer (i : other)
   where
 	!b' = B.concat (mapMaybe getOutput this) <> b
 	!(this, other) = partition isOutput buf
@@ -417,20 +432,41 @@ bufferOutputSTM' h (OutputBuffer newbuf) = do
 -- | A STM action that waits for some buffered output to become
 -- available, and returns it.
 --
+-- The function can select a subset of output when only some is desired;
+-- the fst part is returned and the snd is left in the buffer.
+--
 -- This will prevent it from being displayed in the usual way, so you'll
 -- need to use `emitOutputBuffer` to display it yourself.
-outputBufferWaiterSTM :: STM [(StdHandle, OutputBuffer)]
-outputBufferWaiterSTM = do
-	bs <- forM hs $ \h ->
-		takeTMVar (bufferFor h)
-	if all (== (OutputBuffer [])) bs
+outputBufferWaiterSTM :: (OutputBuffer -> (OutputBuffer, OutputBuffer)) -> STM [(StdHandle, OutputBuffer)]
+outputBufferWaiterSTM selector = do
+	bs <- forM hs $ \h -> do
+		let bv = bufferFor h
+		(selected, rest) <- selector <$> takeTMVar bv
+		putTMVar bv rest
+		return selected
+	if all (== OutputBuffer []) bs
 		then retry
 		else do
-			forM_ hs $ \h ->
-				putTMVar (bufferFor h) (OutputBuffer [])
 			return (zip hs bs)
   where
 	hs = [StdOut, StdErr]
+
+waitAnyBuffer :: OutputBuffer -> (OutputBuffer, OutputBuffer)
+waitAnyBuffer b = (b, OutputBuffer [])
+
+-- | Use with `outputBufferWaiterSTM` to make it only return buffered
+-- output that ends with a newline. Anything buffered without a newline
+-- is left in the buffer.
+waitCompleteLines :: OutputBuffer -> (OutputBuffer, OutputBuffer)
+waitCompleteLines (OutputBuffer l) = 
+	let (selected, rest) = span completeline l
+	in (OutputBuffer selected, OutputBuffer rest)
+  where
+	completeline (v@(InTempFile {})) = endsInNewLine v
+	completeline (Output b) = endsNewLine b
+
+endsNewLine :: B.ByteString -> Bool
+endsNewLine b = not (B.null b) && B.last b == fromIntegral (ord '\n')
 
 -- | Emits the content of the OutputBuffer to the Handle
 --
@@ -442,7 +478,7 @@ emitOutputBuffer stdh (OutputBuffer l) =
 		Output b -> do
 			B.hPut outh b
 			hFlush outh
-		InTempFile tmp -> do
+		InTempFile tmp _ -> do
 			B.hPut outh =<< B.readFile tmp
 			void $ tryWhenExists $ removeFile tmp
   where
