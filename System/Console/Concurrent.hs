@@ -1,4 +1,4 @@
-{-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances #-}
+{-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances, TupleSections #-}
 
 -- | 
 -- Copyright: 2013 Joey Hess <id@joeyh.name>
@@ -26,6 +26,7 @@ module System.Console.Concurrent (
 	lockOutput,
 	-- * Low level access to the output buffer
 	OutputBuffer,
+	StdHandle(..),
 	bufferOutputSTM,
 	outputBufferWaiterSTM,
 	emitOutputBuffer,
@@ -56,6 +57,7 @@ import Utility.Exception
 data OutputHandle = OutputHandle
 	{ outputLock :: TMVar Lock
 	, outputBuffer :: TMVar OutputBuffer
+	, errorBuffer :: TMVar OutputBuffer
 	, outputThreads :: TMVar Integer
 	}
 
@@ -66,7 +68,8 @@ data Lock = Locked
 globalOutputHandle :: OutputHandle
 globalOutputHandle = unsafePerformIO $ OutputHandle
 	<$> newEmptyTMVarIO
-	<*> newTMVarIO []
+	<*> newTMVarIO (OutputBuffer [])
+	<*> newTMVarIO (OutputBuffer [])
 	<*> newTMVarIO 0
 
 -- | Holds a lock while performing an action. This allows the action to
@@ -106,9 +109,11 @@ takeOutputLock' block = do
 				putTMVar l Locked
 				return True
 	when locked $ do
-		buf <- atomically $
-			swapTMVar (outputBuffer globalOutputHandle) []
-		emitOutputBuffer stdout buf
+		(outbuf, errbuf) <- atomically $ (,)
+			<$> swapTMVar (outputBuffer globalOutputHandle) (OutputBuffer [])
+			<*> swapTMVar (errorBuffer globalOutputHandle) (OutputBuffer [])
+		emitOutputBuffer StdOut outbuf
+		emitOutputBuffer StdErr errbuf
 	return locked
 
 -- | Only safe to call after taking the output lock.
@@ -239,8 +244,8 @@ createProcessConcurrent p
 		registerOutputThread
 		r <- P.createProcess p'
 			`onException` unregisterOutputThread
-		outbuf <- setupOutputBuffer stdout toouth (P.std_out p) fromouth
-		errbuf <- setupOutputBuffer stderr toerrh (P.std_err p) fromerrh
+		outbuf <- setupOutputBuffer StdOut toouth (P.std_out p) fromouth
+		errbuf <- setupOutputBuffer StdErr toerrh (P.std_err p) fromerrh
 		void $ async $ bufferWriter [outbuf, errbuf]
 		return r
 
@@ -253,7 +258,18 @@ willOutput P.Inherit = True
 willOutput _ = False
 
 -- | Buffered output.
-type OutputBuffer = [OutputBufferedActivity]
+data OutputBuffer = OutputBuffer [OutputBufferedActivity]
+	deriving (Eq)
+
+data StdHandle = StdOut | StdErr
+
+toHandle :: StdHandle -> Handle
+toHandle StdOut = stdout
+toHandle StdErr = stderr
+
+bufferFor :: StdHandle -> TMVar OutputBuffer
+bufferFor StdOut = outputBuffer globalOutputHandle
+bufferFor StdErr = errorBuffer globalOutputHandle
 
 data OutputBufferedActivity
 	= Output B.ByteString
@@ -265,10 +281,10 @@ data AtEnd = AtEnd
 
 data BufSig = BufSig
 
-setupOutputBuffer :: Handle -> Handle -> P.StdStream -> Handle -> IO (Handle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)
+setupOutputBuffer :: StdHandle -> Handle -> P.StdStream -> Handle -> IO (StdHandle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)
 setupOutputBuffer h toh ss fromh = do
 	hClose toh
-	buf <- newMVar []
+	buf <- newMVar (OutputBuffer [])
 	bufsig <- atomically newEmptyTMVar
 	bufend <- atomically newEmptyTMVar
 	void $ async $ outputDrainer ss fromh buf bufsig bufend
@@ -310,9 +326,9 @@ unregisterOutputThread = do
 -- Wait to lock output, and once we can, display everything 
 -- that's put into the buffers, until the end.
 --
--- If end is reached before lock is taken, instead add the command's buffer
--- to the global outputBuffer.
-bufferWriter :: [(Handle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)] -> IO ()
+-- If end is reached before lock is taken, instead add the command's
+-- buffers to the global outputBuffer and errorBuffer.
+bufferWriter :: [(StdHandle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)] -> IO ()
 bufferWriter ts = do
 	activitysig <- atomically newEmptyTMVar
 	worker1 <- async $ lockOutput $
@@ -332,7 +348,7 @@ bufferWriter ts = do
 				`orElse`
 			(Left <$> takeTMVar bufend)
 		l <- takeMVar buf
-		putMVar buf []
+		putMVar buf (OutputBuffer [])
 		emitOutputBuffer outh l
 		case change of
 			Right BufSig -> displaybuf v
@@ -349,9 +365,11 @@ bufferWriter ts = do
 		when ok $ do
 			-- add all of the command's buffered output to the
 			-- global output buffer, atomically
-			ls <- forM ts $ \(outh, buf, _bufsig, _bufend) ->
-				takeMVar buf
-			atomically $ bufferOutputSTM' (concat ls)
+			bs <- forM ts $ \(outh, buf, _bufsig, _bufend) ->
+				(outh,) <$> takeMVar buf
+			atomically $
+				forM_ bs $ \(outh, b) -> 
+					bufferOutputSTM' outh b
 
 -- Adds a value to the OutputBuffer. When adding Output to a Handle,
 -- it's cheaper to combine it with any already buffered Output to that
@@ -361,14 +379,14 @@ bufferWriter ts = do
 -- memory, to a temp file. This should only happen rarely, but is done to
 -- avoid some verbose process unexpectedly causing excessive memory use.
 addOutputBuffer :: OutputBufferedActivity -> OutputBuffer -> IO OutputBuffer
-addOutputBuffer (Output b) buf
-	| B.length b' <= 1048576 = return (Output b' : other)
+addOutputBuffer (Output b) (OutputBuffer buf)
+	| B.length b' <= 1048576 = return $ OutputBuffer (Output b' : other)
 	| otherwise = do
 		tmpdir <- getTemporaryDirectory
 		(tmp, h) <- openTempFile tmpdir "output.tmp"
 		B.hPut h b'
 		hClose h
-		return (InTempFile tmp : other)
+		return $ OutputBuffer (InTempFile tmp : other)
   where
 	!b' = B.concat (mapMaybe getOutput this) <> b
 	!(this, other) = partition isOutput buf
@@ -378,7 +396,7 @@ addOutputBuffer (Output b) buf
 	getOutput v = case v of
 		Output b'' -> Just b''
 		_ -> Nothing
-addOutputBuffer v buf = return (v:buf)
+addOutputBuffer v (OutputBuffer buf) = return $ OutputBuffer (v:buf)
 
 -- | Adds a value to the output buffer for later display.
 --
@@ -386,41 +404,46 @@ addOutputBuffer v buf = return (v:buf)
 -- resident in memory until it can be displayed. While `outputConcurrent`
 -- uses temp files if the buffer gets too big, this STM function cannot do
 -- so.
-bufferOutputSTM :: Outputable v => v -> STM ()
-bufferOutputSTM v = bufferOutputSTM' [Output (toOutput v)]
+bufferOutputSTM :: Outputable v => StdHandle -> v -> STM ()
+bufferOutputSTM h v = bufferOutputSTM' h (OutputBuffer [Output (toOutput v)])
 
-bufferOutputSTM' :: OutputBuffer -> STM ()
-bufferOutputSTM' newbuf = do
-	buf <- takeTMVar bv
-	putTMVar bv (newbuf ++ buf)
+bufferOutputSTM' :: StdHandle -> OutputBuffer -> STM ()
+bufferOutputSTM' h (OutputBuffer newbuf) = do
+	(OutputBuffer buf) <- takeTMVar bv
+	putTMVar bv (OutputBuffer (newbuf ++ buf))
   where
-	bv = outputBuffer globalOutputHandle
+	bv = bufferFor h
 
 -- | A STM action that waits for some buffered output to become
 -- available, and returns it.
 --
 -- This will prevent it from being displayed in the usual way, so you'll
 -- need to use `emitOutputBuffer` to display it yourself.
-outputBufferWaiterSTM :: STM OutputBuffer
+outputBufferWaiterSTM :: STM [(StdHandle, OutputBuffer)]
 outputBufferWaiterSTM = do
-	b <- takeTMVar bv
-	if b == []
+	bs <- forM hs $ \h ->
+		takeTMVar (bufferFor h)
+	if all (== (OutputBuffer [])) bs
 		then retry
 		else do
-			putTMVar bv []
-			return b
+			forM_ hs $ \h ->
+				putTMVar (bufferFor h) (OutputBuffer [])
+			return (zip hs bs)
   where
-	bv = outputBuffer globalOutputHandle
+	hs = [StdOut, StdErr]
 
--- | Emits the content of the OutputBuffer to the Handle.
+-- | Emits the content of the OutputBuffer to the Handle
 --
 -- If you use this, you should use `lockOutput` to ensure you're the only
 -- thread writing to the console.
-emitOutputBuffer :: Handle -> OutputBuffer -> IO ()
-emitOutputBuffer outh l = forM_ (reverse l) $ \ba -> case ba of
-	Output b -> do
-		B.hPut outh b
-		hFlush outh
-	InTempFile tmp -> do
-		B.hPut outh =<< B.readFile tmp
-		void $ tryWhenExists $ removeFile tmp
+emitOutputBuffer :: StdHandle -> OutputBuffer -> IO ()
+emitOutputBuffer stdh (OutputBuffer l) = 
+	forM_ (reverse l) $ \ba -> case ba of
+		Output b -> do
+			B.hPut outh b
+			hFlush outh
+		InTempFile tmp -> do
+			B.hPut outh =<< B.readFile tmp
+			void $ tryWhenExists $ removeFile tmp
+  where
+	outh = toHandle stdh

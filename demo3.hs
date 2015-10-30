@@ -7,6 +7,6 @@ main = withConcurrentOutput $
 		`concurrently`
 	createProcessConcurrent (proc "ls" [])
 		`concurrently`
-	createProcessConcurrent (proc "echo" ["hi from echo!"])
+	createProcessConcurrent (proc "sh" ["-c", "echo \"hi from echo!\" >&2"])
 		`concurrently`
 	outputConcurrent "walked the dog\n"

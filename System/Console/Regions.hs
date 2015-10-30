@@ -210,7 +210,7 @@ finishConsoleRegion h = atomically . finishConsoleRegionSTM h
 finishConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 finishConsoleRegionSTM h v = do
 	closeConsoleRegionSTM h
-	bufferOutputSTM (toOutput v <> fromString "\n")
+	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
 
 -- | Handles all display for the other functions in this module.
 --
@@ -242,7 +242,7 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 		atomically $ takeTMVar regionList
 
 data DisplayChange
-	= BufferChange OutputBuffer
+	= BufferChange [(StdHandle, OutputBuffer)]
 	| RegionChange RegionSnapshot
 	| EndSignal ()
 
@@ -265,9 +265,9 @@ displayThread isterm endsignal = go ([], [])
 				when isterm $
 					changedRegions origregions regions
 				go snapshot
-			BufferChange buffer -> do
+			BufferChange buffers -> do
 				inAreaAbove isterm origregions $
-					emitOutputBuffer stdout buffer
+					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot
 			EndSignal () -> return ()
 
