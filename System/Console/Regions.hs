@@ -76,6 +76,7 @@ module System.Console.Regions (
 	closeConsoleRegionSTM,
 	setConsoleRegionSTM,
 	appendConsoleRegionSTM,
+	updateRegionListSTM,
 ) where
 
 import Data.Monoid
@@ -115,6 +116,14 @@ type RegionList = TMVar [ConsoleRegionHandle]
 {-# NOINLINE regionList #-}
 regionList :: RegionList
 regionList = unsafePerformIO newEmptyTMVarIO
+
+-- | Updates the list of regions. The list is ordered from the bottom of
+-- the screen up. Reordering it will change the order in which regions are
+-- displayed. It's also fine to remove, duplicate, or add new regions to the
+-- list.
+updateRegionListSTM :: ([ConsoleRegionHandle] -> [ConsoleRegionHandle]) -> STM ()
+updateRegionListSTM f = 
+	maybe noop (putTMVar regionList . f) =<< tryTakeTMVar regionList
 
 -- | The RegionList TMVar is left empty when `displayConsoleRegions`
 -- is not running.
