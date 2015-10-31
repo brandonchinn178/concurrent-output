@@ -318,13 +318,11 @@ outputDrainer ss fromh buf bufsig bufend
 
 registerOutputThread :: IO ()
 registerOutputThread = do
-	void $ tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . succ =<< takeTMVar v
 	
 unregisterOutputThread :: IO ()
 unregisterOutputThread = do
-	void $ tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . pred =<< takeTMVar v
 
