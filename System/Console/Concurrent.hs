@@ -319,13 +319,13 @@ outputDrainer ss fromh buf bufsig bufend
 
 registerOutputThread :: IO ()
 registerOutputThread = do
-	hFlush stdout
+	tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . succ =<< takeTMVar v
 	
 unregisterOutputThread :: IO ()
 unregisterOutputThread = do
-	hFlush stdout
+	tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . pred =<< takeTMVar v
 
@@ -471,11 +471,12 @@ endsNewLine t = not (T.null t) && T.last t == '\n'
 emitOutputBuffer :: StdHandle -> OutputBuffer -> IO ()
 emitOutputBuffer stdh (OutputBuffer l) = 
 	forM_ (reverse l) $ \ba -> case ba of
-		Output t -> do
-			T.hPutStr outh t
-			hFlush outh
+		Output t -> emit t
 		InTempFile tmp _ -> do
-			T.hPutStr outh =<< T.readFile tmp
+			emit =<< T.readFile tmp
 			void $ tryWhenExists $ removeFile tmp
   where
 	outh = toHandle stdh
+	emit t = void $ tryIO $ do
+		T.hPutStr outh t
+		hFlush outh
