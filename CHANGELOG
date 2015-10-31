@@ -1,4 +1,4 @@
-concurrent-output (1.1.0) UNRELEASED; urgency=medium
+concurrent-output (1.1.0) unstable; urgency=medium
 
   * Renamed module.
   * Incorporated console region support, based on Joachim Breitner's
@@ -6,7 +6,7 @@ concurrent-output (1.1.0) UNRELEASED; urgency=medium
   * Fix race that sometimes prevented a concurrent processes's output from
     being displayed as program shut down.
 
- -- Joey Hess <id@joeyh.name>  Thu, 29 Oct 2015 16:29:36 -0400
+ -- Joey Hess <id@joeyh.name>  Fri, 30 Oct 2015 21:27:41 -0400
 
 concurrent-output (1.0.1) unstable; urgency=medium
 
