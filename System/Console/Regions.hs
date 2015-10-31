@@ -157,7 +157,7 @@ regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Sets the value to display within a console region.
---
+{- TODO
 -- It's fine for the value to be longer than the terminal is wide.
 -- Regions are laid out according to the size of their contents,
 -- and expand to multiple lines if necessary.
@@ -168,6 +168,7 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 -- will mess up the  layouts of regions, '\r' is not handled, and
 -- other control characters or ANSI codes may confuse the region
 -- display. Caveat emptor.
+-}
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
