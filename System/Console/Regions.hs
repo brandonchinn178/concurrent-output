@@ -83,7 +83,8 @@ import Data.Monoid
 import Data.Maybe
 import Data.String
 import Data.Char
-import qualified Data.ByteString as B
+import qualified Data.Text as T
+import qualified Data.Text.IO as T
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -125,7 +126,7 @@ type Width = Int
 type Height = Int
 
 data Region = Region
-	{ regionContent :: B.ByteString
+	{ regionContent :: T.Text
 	, regionHeight :: (Width -> Height)
 	-- ^ Function from console width to the height of this region
 	, regionLayout :: RegionLayout
@@ -193,7 +194,7 @@ appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 		Linear -> return ()
 		InLine p -> refreshParent p
 
-modifyRegion :: Region -> (B.ByteString -> B.ByteString) -> Region
+modifyRegion :: Region -> (T.Text -> T.Text) -> Region
 modifyRegion r f = r { regionContent = c, regionHeight = calcRegionHeight c }
   where
 	!c = f (regionContent r)
@@ -444,7 +445,7 @@ updateRegions l
 		forM_ l' $ \(r, offset) -> do
 			cursorUpLine offset
 			clearLine
-			B.hPut stdout (regionContent r)
+			T.hPutStr stdout (regionContent r)
 			hFlush stdout
 		cursorDownLine (sum (map snd l'))
 		setCursorColumn 0
@@ -475,66 +476,57 @@ inAreaAbove isterm regions outputter = do
 
 displayRegions :: [Region] -> IO ()
 displayRegions = mapM_ $ \r -> do
-	B.hPut stdout (regionContent r)
+	T.hPutStr stdout (regionContent r)
 	putChar '\n'
 
 installResizeHandler :: Maybe (IO ()) -> IO ()
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
 
-calcRegionHeight :: B.ByteString -> Width -> Height
-calcRegionHeight b width = sum $ map (calcLineHeight width) (B.split wnl b)
-  where
-	wnl = fromIntegral (ord '\n')
+calcRegionHeight :: T.Text -> Width -> Height
+calcRegionHeight b width = sum $ 
+	map (calcLineHeight width) (T.split (== '\n') b)
 
 -- Calculate the height a line would occupy if output onto a console
 -- with a given width, starting from the first column.
 --
--- Note that this counts each byte, is not aware of multibyte characters,
--- so will over-estimate a bit for those.
---
--- Also an issue are ANSI escape sequences for eg, setting colors or the
--- title. This is handled by stripping out common ANSI escape sequences
--- and control characters.
-calcLineHeight :: Width -> B.ByteString -> Height
-calcLineHeight width b
-	| width < 1 || B.null b = 1 -- even an empty line is 1 line high
+-- Common ANSI escape sequences and control characters are stripped out,
+-- since they do not take up space on screen.
+calcLineHeight :: Width -> T.Text -> Height
+calcLineHeight width t
+	| width < 1 || T.null t = 1 -- even an empty line is 1 line high
 	| otherwise =
-		let (q,r) = (B.length b - countInvisibleBytes b) `quotRem` width
+		let (q,r) = (T.length t - countInvisibles t) `quotRem` width
 		in q + if r > 0 then 1 else 0
 
 -- ANSI sequences and control characters.
-countInvisibleBytes :: B.ByteString -> Int
-countInvisibleBytes = go 0 . breakesc
+countInvisibles :: T.Text -> Int
+countInvisibles = go 0 . breakesc
   where
 	go c (beforeesc, b)
-		| B.length b <= 1 = B.length b + c'
-		| headis csi (B.drop 1 b) = countseq breakcsi
-		| headis osc (B.drop 1 b) = countseq breakosc
+		| T.length b <= 1 = T.length b + c'
+		| headis csi (T.drop 1 b) = countseq breakcsi
+		| headis osc (T.drop 1 b) = countseq breakosc
 		-- found an ESC but apparently not in an ANSI sequence;
 		-- count it as 1 invisible control character
-		| otherwise = go (c'+1) (breakesc (B.drop 1 b))
+		| otherwise = go (c'+1) (breakesc (T.drop 1 b))
 	  where
 		c' = c + countControlChars beforeesc
 		countseq breaker =
-			let (inseq, b') = breaker (B.drop 2 b)
+			let (inseq, b') = breaker (T.drop 2 b)
 			-- add 1 for the ESC and one for the head char
 			-- that introduced the sequence, plus the length
 			-- of the rest of the sequence, plus 1 for 
 			-- the end char of the sequence.
-			in go (c'+1+1+B.length inseq+1) (breakesc (B.drop 1 b'))
+			in go (c'+1+1+T.length inseq+1) (breakesc (T.drop 1 b'))
 
-	esc = fromIntegral (ord '\ESC')
-	bel = fromIntegral (ord '\BEL')
-	breakesc = B.break (== esc)
-	headis c b = B.head b ==c
-	csi = fromIntegral (ord '[') -- Control Sequence Introducer
-	csiend c = c >= 64 && c < 127
-	breakcsi = B.break csiend
-	osc = fromIntegral (ord ']') -- Operating system command
-	breakosc = B.break (== bel)
+	breakesc = T.break (== '\ESC')
+	headis c b = T.head b ==c
+	csi = '[' -- Control Sequence Introducer
+	csiend c = let o = ord c in o >= 64 && o < 127
+	breakcsi = T.break csiend
+	osc = ']' -- Operating system command
+	breakosc = T.break (== '\BEL')
 
-countControlChars :: B.ByteString -> Int
-countControlChars = length . filter iscontrol8 . B.unpack
-  where
-	iscontrol8 c = c < 32 || c == 127 -- del
+countControlChars :: T.Text -> Int
+countControlChars = length . filter isControl . T.unpack
