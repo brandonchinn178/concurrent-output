@@ -2,9 +2,4 @@ Optimize line update, avoiding outputting characters already on-screen (aka
 what curses does, but this is portable to even windows, so no curses. Anway,
 should be under 20 line function.)
 
-Truncation of lines longer than terminal. Or better, support multi-line
-regions, dynamically growing them to fit the text put in them.
-
-Ability to define regions inside lines, so a single line can have multiple
-little progress widgets or whatever. (Also probably allow for rectanguar
-windows, dunno.)
+Make layout take region width into account.

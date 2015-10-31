@@ -80,6 +80,7 @@ module System.Console.Regions (
 ) where
 
 import Data.Monoid
+import Data.Maybe
 import Data.String
 import Data.Char
 import qualified Data.ByteString as B
@@ -111,11 +112,11 @@ import Utility.Exception
 -- > bbbbbbbbbbbbbbb -- Linear
 -- > bbb............       (expanded to multiple lines)
 -- > ccccccccc...... -- Linear
--- > ddddeeeefffffff -- [InLine]
--- > ffffgggggg.....       (expanded to multiple lines)
+-- > ddd eee fffffff -- [InLine]
+-- > ffff ggggg.....       (expanded to multiple lines)
 -- > 
-data RegionLayout = Linear | InLine
-	deriving (Eq, Show)
+data RegionLayout = Linear | InLine ConsoleRegionHandle
+	deriving (Eq)
 
 newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
 	deriving (Eq)
@@ -128,6 +129,7 @@ data Region = Region
 	, regionHeight :: (Width -> Height)
 	-- ^ Function from console width to the height of this region
 	, regionLayout :: RegionLayout
+	, regionChildren :: Maybe [ConsoleRegionHandle]
 	}
 
 instance Eq Region where
@@ -173,6 +175,9 @@ setConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
 	writeTVar tv (modifyRegion r (const (toOutput v)))
+	case regionLayout r of
+		Linear -> return ()
+		InLine p -> refreshParent p
 
 -- | Appends the value to whatever was already on display within a console
 -- region.
@@ -183,6 +188,9 @@ appendConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
 	writeTVar tv (modifyRegion r (<> toOutput v))
+	case regionLayout r of
+		Linear -> return ()
+		InLine p -> refreshParent p
 
 modifyRegion :: Region -> (B.ByteString -> B.ByteString) -> Region
 modifyRegion r f = r { regionContent = c, regionHeight = calcRegionHeight c }
@@ -209,16 +217,20 @@ openConsoleRegionSTM ly = do
 		{ regionContent = mempty
 		, regionHeight = calcRegionHeight mempty
 		, regionLayout = ly
+		, regionChildren = Nothing
 		}
 	h <- ConsoleRegionHandle <$> newTVar r
-	v <- tryTakeTMVar regionList
-	case v of
-		Just l -> do
-			putTMVar regionList (h:l)
-			return h
-		-- displayConsoleRegions is not active, so
-		-- it's not put on any list, and won't display
-		Nothing -> return h
+	case ly of
+		Linear -> do
+			v <- tryTakeTMVar regionList
+			case v of
+				Just l -> do putTMVar regionList (h:l)
+				-- displayConsoleRegions is not active, so
+				-- it's not put on any list, and won't display
+				Nothing -> return ()
+		InLine parent -> addChild h parent
+
+	return h
 
 -- | Closes a console region. Once closed, the region is removed from the
 -- display.
@@ -226,13 +238,17 @@ closeConsoleRegion :: ConsoleRegionHandle -> IO ()
 closeConsoleRegion = atomically . closeConsoleRegionSTM
 
 closeConsoleRegionSTM :: ConsoleRegionHandle -> STM ()
-closeConsoleRegionSTM h = do
+closeConsoleRegionSTM h@(ConsoleRegionHandle tv) = do
 	v <- tryTakeTMVar regionList
 	case v of
 		Just l ->
 			let !l' = filter (/= h) l
 			in putTMVar regionList l'
 		_ -> return ()
+	ly <- regionLayout <$> readTVar tv
+	case ly of
+		Linear -> return ()
+		InLine parent -> removeChild h parent
 
 -- | Closes the console region and displays the passed value in the
 -- scrolling area above the active console regions.
@@ -243,6 +259,31 @@ finishConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 finishConsoleRegionSTM h v = do
 	closeConsoleRegionSTM h
 	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
+
+removeChild :: ConsoleRegionHandle -> ConsoleRegionHandle -> STM ()
+removeChild child parent@(ConsoleRegionHandle pv) = do
+	modifyTVar' pv $ \p -> case regionChildren p of
+		Nothing -> p
+		Just l -> p { regionChildren = Just $ filter (/= child) l }
+	refreshParent parent
+
+addChild :: ConsoleRegionHandle -> ConsoleRegionHandle -> STM ()
+addChild child parent@(ConsoleRegionHandle pv) = do
+	modifyTVar' pv $ \p -> p
+		{ regionChildren = Just $ child : filter (/= child) (fromMaybe [] (regionChildren p)) }
+	refreshParent parent
+
+refreshParent :: ConsoleRegionHandle -> STM ()
+refreshParent parent@(ConsoleRegionHandle pv) = do
+	p <- readTVar pv
+	case regionChildren p of
+		Nothing -> return ()
+		Just l -> do
+			cs <- forM l $ \child@(ConsoleRegionHandle cv) -> do
+				refreshParent child
+				regionContent <$> readTVar cv
+			let p' = p { regionContent = mconcat cs }
+			writeTVar pv p'
 
 -- | Handles all display for the other functions in this module.
 --

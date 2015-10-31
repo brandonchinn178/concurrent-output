@@ -6,9 +6,8 @@ import System.Process
 
 main = displayConsoleRegions $ do
 	mapConcurrently download [1..5]
-		`concurrently` mapM_ message [1..20]
+		`concurrently` mapM_ message [1..15]
 		`concurrently` ls
-	mapConcurrently download [6..8]
 
 message :: Int -> IO ()
 message n = do
