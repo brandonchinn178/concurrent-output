@@ -276,7 +276,7 @@ addChild child parent@(ConsoleRegionHandle pv) = do
 	refreshParent parent
 
 refreshParent :: ConsoleRegionHandle -> STM ()
-refreshParent parent@(ConsoleRegionHandle pv) = do
+refreshParent (ConsoleRegionHandle pv) = do
 	p <- readTVar pv
 	case regionChildren p of
 		Nothing -> return ()

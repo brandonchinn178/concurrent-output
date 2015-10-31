@@ -49,7 +49,6 @@ import Control.Concurrent.Async
 import Data.Maybe
 import Data.List
 import Data.Monoid
-import Data.Char
 import qualified System.Process as P
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
@@ -319,13 +318,13 @@ outputDrainer ss fromh buf bufsig bufend
 
 registerOutputThread :: IO ()
 registerOutputThread = do
-	tryIO $ hFlush stdout
+	void $ tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . succ =<< takeTMVar v
 	
 unregisterOutputThread :: IO ()
 unregisterOutputThread = do
-	tryIO $ hFlush stdout
+	void $ tryIO $ hFlush stdout
 	let v = outputThreads globalOutputHandle
 	atomically $ putTMVar v . pred =<< takeTMVar v
 
