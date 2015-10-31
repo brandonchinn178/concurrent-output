@@ -51,9 +51,8 @@ import Data.List
 import Data.Monoid
 import Data.Char
 import qualified System.Process as P
-import qualified Data.ByteString as B
 import qualified Data.Text as T
-import Data.Text.Encoding (encodeUtf8)
+import qualified Data.Text.IO as T
 
 import Utility.Monad
 import Utility.Exception
@@ -152,13 +151,10 @@ flushConcurrentOutput = do
 
 -- | Values that can be output.
 class Outputable v where
-	toOutput :: v -> B.ByteString
-
-instance Outputable B.ByteString where
-	toOutput = id
+	toOutput :: v -> T.Text
 
 instance Outputable T.Text where
-	toOutput = encodeUtf8
+	toOutput = id
 
 instance Outputable String where
 	toOutput = toOutput . T.pack
@@ -181,7 +177,7 @@ outputConcurrent v = bracket setup cleanup go
 	cleanup False = return ()
 	cleanup True = dropOutputLock
 	go True = do
-		B.hPut stdout (toOutput v)
+		T.hPutStr stdout (toOutput v)
 		hFlush stdout
 	go False = do
 		let bv = outputBuffer globalOutputHandle
@@ -279,7 +275,7 @@ bufferFor StdOut = outputBuffer globalOutputHandle
 bufferFor StdErr = errorBuffer globalOutputHandle
 
 data OutputBufferedActivity
-	= Output B.ByteString
+	= Output T.Text
 	| InTempFile
 		{ tempFile :: FilePath
 		, endsInNewLine :: Bool
@@ -307,13 +303,13 @@ outputDrainer ss fromh buf bufsig bufend
 	| otherwise = atend
   where
 	go = do
-		v <- tryIO $ B.hGetSome fromh 1048576
-		case v of
-			Right b | not (B.null b) -> do
-				modifyMVar_ buf $ addOutputBuffer (Output b)
+		t <- T.hGetChunk fromh
+		if T.null t
+			then atend
+			else do
+				modifyMVar_ buf $ addOutputBuffer (Output t)
 				changed
 				go
-			_ -> atend
 	atend = do
 		atomically $ putTMVar bufend AtEnd
 		hClose fromh
@@ -389,27 +385,27 @@ bufferWriter ts = do
 -- memory, to a temp file. This should only happen rarely, but is done to
 -- avoid some verbose process unexpectedly causing excessive memory use.
 addOutputBuffer :: OutputBufferedActivity -> OutputBuffer -> IO OutputBuffer
-addOutputBuffer (Output b) (OutputBuffer buf)
-	| B.length b' <= 1048576 = return $ OutputBuffer (Output b' : other)
+addOutputBuffer (Output t) (OutputBuffer buf)
+	| T.length t' <= 1048576 = return $ OutputBuffer (Output t' : other)
 	| otherwise = do
 		tmpdir <- getTemporaryDirectory
 		(tmp, h) <- openTempFile tmpdir "output.tmp"
-		let !endnl = endsNewLine b'
+		let !endnl = endsNewLine t'
 		let i = InTempFile
 			{ tempFile = tmp
 			, endsInNewLine = endnl
 			}
-		B.hPut h b'
+		T.hPutStr h t'
 		hClose h
 		return $ OutputBuffer (i : other)
   where
-	!b' = B.concat (mapMaybe getOutput this) <> b
+	!t' = T.concat (mapMaybe getOutput this) <> t
 	!(this, other) = partition isOutput buf
 	isOutput v = case v of
 		Output _ -> True
 		_ -> False
 	getOutput v = case v of
-		Output b'' -> Just b''
+		Output t'' -> Just t''
 		_ -> Nothing
 addOutputBuffer v (OutputBuffer buf) = return $ OutputBuffer (v:buf)
 
@@ -465,8 +461,8 @@ waitCompleteLines (OutputBuffer l) =
 	completeline (v@(InTempFile {})) = endsInNewLine v
 	completeline (Output b) = endsNewLine b
 
-endsNewLine :: B.ByteString -> Bool
-endsNewLine b = not (B.null b) && B.last b == fromIntegral (ord '\n')
+endsNewLine :: T.Text -> Bool
+endsNewLine t = not (T.null t) && T.last t == '\n'
 
 -- | Emits the content of the OutputBuffer to the Handle
 --
@@ -475,11 +471,11 @@ endsNewLine b = not (B.null b) && B.last b == fromIntegral (ord '\n')
 emitOutputBuffer :: StdHandle -> OutputBuffer -> IO ()
 emitOutputBuffer stdh (OutputBuffer l) = 
 	forM_ (reverse l) $ \ba -> case ba of
-		Output b -> do
-			B.hPut outh b
+		Output t -> do
+			T.hPutStr outh t
 			hFlush outh
 		InTempFile tmp _ -> do
-			B.hPut outh =<< B.readFile tmp
+			T.hPutStr outh =<< T.readFile tmp
 			void $ tryWhenExists $ removeFile tmp
   where
 	outh = toHandle stdh
