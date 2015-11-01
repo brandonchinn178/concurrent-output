@@ -44,7 +44,9 @@ Library
     , terminal-size (>= 0.3.0 && < 0.4.0)
   Exposed-Modules:
     System.Console.Concurrent
+    System.Console.Concurrent.Internal
     System.Console.Regions
+    System.Process.Concurrent
   Other-Modules:
     Utility.Monad
     Utility.Data
