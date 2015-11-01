@@ -238,7 +238,8 @@ createProcessConcurrent p
 --
 -- > main = withConcurrentOutput $
 -- >	createProcessConcurrent (proc "ls" [])
--- >		`concurrently` createProcessForeground (proc "vim" [])
+-- >		`concurrently`
+-- > 	createProcessForeground (proc "vim" [])
 --
 -- Since vim is an interactive program, it needs to run in the foreground.
 -- If it were started by `createProcessConcurrent`, it would sometimes
