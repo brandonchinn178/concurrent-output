@@ -6,6 +6,8 @@ concurrent-output (1.2.0) UNRELEASED; urgency=medium
   * Added createProcessForeground, useful for running commands like vim.
   * Fix race that sometimes caused processes to run in background mode
     even though no other foreground process was still running.
+  * Concurrent process functions now use ConcurrentProcessHandle
+    instead of ProcessHandle.
 
  -- Joey Hess <id@joeyh.name>  Sat, 31 Oct 2015 19:22:05 -0400
 

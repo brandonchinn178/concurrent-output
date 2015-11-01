@@ -21,6 +21,7 @@ module System.Console.Concurrent (
 	withConcurrentOutput,
 	Outputable(..),
 	outputConcurrent,
+	ConcurrentProcessHandle,
 	createProcessConcurrent,
 	waitForProcessConcurrent,
 	createProcessForeground,
@@ -189,14 +190,20 @@ outputConcurrent v = bracket setup cleanup go
 		newbuf <- addOutputBuffer (Output (toOutput v)) oldbuf
 		atomically $ putTMVar bv newbuf
 
--- | This should be used to wait for processes started with 
--- `createProcessConcurrent` and `createProcessForeground`,
--- and only those processes.
+newtype ConcurrentProcessHandle = ConcurrentProcessHandle P.ProcessHandle
+
+toConcurrentProcessHandle :: (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle) -> (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
+toConcurrentProcessHandle (i, o, e, h) = (i, o, e, ConcurrentProcessHandle h)
+
+-- | Use this to wait for processes started with 
+-- `createProcessConcurrent` and `createProcessForeground`, and get their
+-- exit status.
 --
--- Using `System.Process.waitForProcess` to wait for those processes
--- results in various race conditions, so don't do that.
-waitForProcessConcurrent :: P.ProcessHandle -> IO ExitCode
-waitForProcessConcurrent h = checkexit
+-- Note that such processes are actually automatically waited for
+-- internally, so not calling this exiplictly will not result
+-- in zombie processes. This behavior differs from `P.waitForProcess`
+waitForProcessConcurrent :: ConcurrentProcessHandle -> IO ExitCode
+waitForProcessConcurrent (ConcurrentProcessHandle h) = checkexit
   where
 	checkexit = maybe waitsome return =<< P.getProcessExitCode h
 	waitsome = maybe checkexit return =<< bracket_ lock unlock go
@@ -255,7 +262,7 @@ asyncProcessWaiter waitaction = do
 -- the process is instead run with its stdout and stderr
 -- redirected to a buffer. The buffered output will be displayed as soon
 -- as the output lock becomes free.
-createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle) 
+createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle) 
 createProcessConcurrent p
 	| willOutput (P.std_out p) || willOutput (P.std_err p) =
 		ifM tryTakeOutputLock
@@ -266,17 +273,17 @@ createProcessConcurrent p
 		r@(_, _, _, h) <- P.createProcess p
 		asyncProcessWaiter $ do
 			void $ P.waitForProcess h
-		return r
+		return (toConcurrentProcessHandle r)
 
 -- | Wrapper around `System.Process.createProcess` that makes sure a process
 -- is run in the foreground, with direct access to stdout and stderr.
 -- Useful when eg, running an interactive process.
-createProcessForeground :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle)
+createProcessForeground :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
 createProcessForeground p = do
 	takeOutputLock
 	fgProcess p
 
-fgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle)
+fgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
 fgProcess p = do
 	r@(_, _, _, h) <- P.createProcess p
 		`onException` dropOutputLock
@@ -284,9 +291,9 @@ fgProcess p = do
 	asyncProcessWaiter $ do
 		void $ P.waitForProcess h
 		dropOutputLock
-	return r
+	return (toConcurrentProcessHandle r)
 
-bgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, P.ProcessHandle)
+bgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
 bgProcess p = do
 	(toouth, fromouth) <- pipe
 	(toerrh, fromerrh) <- pipe
@@ -301,7 +308,7 @@ bgProcess p = do
 	outbuf <- setupOutputBuffer StdOut toouth (P.std_out p) fromouth
 	errbuf <- setupOutputBuffer StdErr toerrh (P.std_err p) fromerrh
 	void $ async $ bufferWriter [outbuf, errbuf]
-	return r
+	return (toConcurrentProcessHandle r)
   where
 	pipe = do
 		(from, to) <- createPipe
