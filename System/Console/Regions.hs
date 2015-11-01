@@ -15,9 +15,12 @@
 -- > import Control.Concurrent
 -- > import System.Console.Concurrent
 -- > import System.Console.Regions
+-- > import System.Process
 -- > 
 -- > main = displayConsoleRegions $ do
--- > 	mapConcurrently download [1..5] `concurrently` mapM_ message [1..10]
+-- > 	mapConcurrently download [1..5]
+-- >		`concurrently` mapM_ message [1..10]
+-- >		`concurrently` createProcessConcurrent (proc "echo" ["hello world"])
 -- > 
 -- > message :: Int -> IO ()
 -- > message n = do
@@ -40,6 +43,7 @@
 -- Will display like this:
 --
 -- > Message 1
+-- > hello world
 -- > Message 2
 -- > Download 1 ...
 -- > Download 2 ...
@@ -49,6 +53,7 @@
 -- the console will update like this:
 --
 -- > Message 1
+-- > hello world
 -- > Message 2
 -- > Download 1 done!
 -- > Message 3
