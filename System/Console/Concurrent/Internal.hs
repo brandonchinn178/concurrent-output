@@ -173,7 +173,7 @@ toConcurrentProcessHandle (i, o, e, h) = (i, o, e, ConcurrentProcessHandle h)
 -- exit status.
 --
 -- Note that such processes are actually automatically waited for
--- internally, so not calling this exiplictly will not result
+-- internally, so not calling this explicitly will not result
 -- in zombie processes. This behavior differs from `P.waitForProcess`
 waitForProcessConcurrent :: ConcurrentProcessHandle -> IO ExitCode
 waitForProcessConcurrent (ConcurrentProcessHandle h) = checkexit
