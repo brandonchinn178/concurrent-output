@@ -1,5 +1,5 @@
 -- | 
--- Copyright: 2013 Joey Hess <id@joeyh.name>
+-- Copyright: 2015 Joey Hess <id@joeyh.name>
 -- License: BSD-2-clause
 -- 
 -- The functions exported by this module are intended to be drop-in
