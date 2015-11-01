@@ -4,6 +4,8 @@ concurrent-output (1.2.0) UNRELEASED; urgency=medium
     happens when eg, piping to head(1).
   * Use text, and not bytestring internally.
   * Added createProcessForeground, useful for running commands like vim.
+  * Fix race that sometimes caused processes to run in background mode
+    even though no other foreground process was still running.
 
  -- Joey Hess <id@joeyh.name>  Sat, 31 Oct 2015 19:22:05 -0400
 
