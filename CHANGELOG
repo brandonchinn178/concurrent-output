@@ -8,6 +8,7 @@ concurrent-output (1.2.0) UNRELEASED; urgency=medium
     even though no other foreground process was still running.
   * Concurrent process functions now use ConcurrentProcessHandle
     instead of ProcessHandle.
+  * Multi-line regions now supported.
 
  -- Joey Hess <id@joeyh.name>  Sat, 31 Oct 2015 19:22:05 -0400
 

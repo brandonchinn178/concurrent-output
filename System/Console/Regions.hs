@@ -132,8 +132,8 @@ type Height = Int
 
 data Region = Region
 	{ regionContent :: T.Text
-	, regionHeight :: (Width -> Height)
-	-- ^ Function from console width to the height of this region
+	, regionLines :: (Width -> [T.Text])
+	-- ^ Function from console width to lines of this region.
 	, regionLayout :: RegionLayout
 	, regionChildren :: Maybe [ConsoleRegionHandle]
 	}
@@ -163,18 +163,15 @@ regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Sets the value to display within a console region.
-{- TODO
--- It's fine for the value to be longer than the terminal is wide.
--- Regions are laid out according to the size of their contents,
--- and expand to multiple lines if necessary.
 --
--- The value of a `Linear` region can contain newlines ('\n').
--- And it's ok to include ANSI escape sequences for changing colors,
--- or setting the terminal title. However, ANSI cursor movement sequences
--- will mess up the  layouts of regions, '\r' is not handled, and
--- other control characters or ANSI codes may confuse the region
--- display. Caveat emptor.
--}
+-- It's fine for the value to be longer than the terminal is wide.
+-- Regions expand to multiple lines if necessary.
+--
+-- The value of a region can contain newlines ('\n'). And it's ok to
+-- include ANSI escape sequences for changing colors, or setting the
+-- terminal title. However, other ANSI escape sequences, especially
+-- those doing cursor movement, will mess up the layouts of regions.
+-- Caveat emptor.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
@@ -200,7 +197,7 @@ appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 		InLine p -> refreshParent p
 
 modifyRegion :: Region -> (T.Text -> T.Text) -> Region
-modifyRegion r f = r { regionContent = c, regionHeight = calcRegionHeight c }
+modifyRegion r f = r { regionContent = c, regionLines = calcRegionLines c }
   where
 	!c = f (regionContent r)
 
@@ -222,7 +219,7 @@ openConsoleRegionSTM :: RegionLayout -> STM ConsoleRegionHandle
 openConsoleRegionSTM ly = do
 	let r = Region
 		{ regionContent = mempty
-		, regionHeight = calcRegionHeight mempty
+		, regionLines = calcRegionLines mempty
 		, regionLayout = ly
 		, regionChildren = Nothing
 		}
@@ -345,14 +342,14 @@ data DisplayChange
 	| TerminalResize (Maybe Width)
 	| EndSignal ()
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region], Maybe Width)
+type RegionSnapshot = ([ConsoleRegionHandle], [(Region, [T.Text])], Maybe Width)
 
 displayThread :: Bool -> TMVar Width -> TSem -> IO ()
 displayThread isterm cwidth endsignal = do
 	origwidth <- atomically $ tryReadTMVar cwidth
 	go ([], [], origwidth)
   where
-	go origsnapshot@(orighandles, origregions, origwidth) = do
+	go origsnapshot@(orighandles, origregionlines, origwidth) = do
 		let waitwidthchange = do
 			v <- tryReadTMVar cwidth
 			if v == origwidth then retry else return v
@@ -367,20 +364,25 @@ displayThread isterm cwidth endsignal = do
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of
-			RegionChange snapshot@(_, regions, _) -> do
+			RegionChange snapshot@(_, newregionlines, width) -> do
 				when isterm $
-					changedRegions origregions regions
+					changedLines
+						(concatMap snd origregionlines)
+						(concatMap snd newregionlines)
 				go snapshot
 			BufferChange buffers -> do
-				inAreaAbove isterm origregions $
+				inAreaAbove isterm (concatMap snd origregionlines) $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot
 			TerminalResize width -> do
+				let (regions, oldlines) = unzip origregionlines
+				let newregionslines = regionsLines regions width
+				let newlines = concatMap snd newregionslines
 				when isterm $
-					-- force redraw of all regions
-					inAreaAbove isterm origregions $
+					-- force redraw of all lines
+					inAreaAbove isterm newlines $
 						return ()
-				go (orighandles, origregions, width)
+				go (orighandles, newregionslines, width)
 			EndSignal () -> return ()
 
 readRegions :: [ConsoleRegionHandle] -> STM [Region]
@@ -388,69 +390,76 @@ readRegions = mapM (\(ConsoleRegionHandle h) -> readTVar h)
 
 -- Wait for any changes to the region list, eg adding or removing a handle.
 regionListWaiter :: RegionSnapshot -> STM RegionSnapshot
-regionListWaiter (orighandles, _origregions, origwidth) = do
+regionListWaiter (orighandles, _origregionslines, origwidth) = do
 	handles <- readTMVar regionList
 	if handles == orighandles
 		then retry
-		else (handles,,origwidth) <$> readRegions handles
+		else do
+			rs <- readRegions handles
+			return (handles, regionsLines rs origwidth, origwidth)
 		
 -- Wait for any changes to any of the regions currently in the region list.
 regionWaiter :: RegionSnapshot -> STM RegionSnapshot
-regionWaiter (orighandles, origregions, origwidth) = do
+regionWaiter (orighandles, origregionslines, origwidth) = do
 	rs <- readRegions orighandles
 	if rs == origregions
 		then retry
-		else return (orighandles, rs, origwidth)
+		else return (orighandles, regionsLines rs origwidth, origwidth)
+  where
+	origregions = map fst origregionslines
+
+regionsLines :: [Region] -> Maybe Width -> [(Region, [T.Text])]
+regionsLines regions width = zip regions newlines
+  where
+	newlines = map (\r -> reverse (regionLines r w)) regions
+	w = fromMaybe 80 width
 
 -- This is not an optimal screen update like curses can do, but it's
--- pretty efficient, most of the time! The only particularly
--- expensive part is removing a region, which typically reorders
--- the regions and so requires redrawing them all.
-changedRegions :: [Region] -> [Region] -> IO ()
-changedRegions origregions regions
+-- pretty efficient, most of the time!
+changedLines :: [T.Text] -> [T.Text] -> IO ()
+changedLines origlines newlines
 	| delta == 0 = do
-		-- The total number of regions is unchanged, so update
+		-- The total number of lines is unchanged, so update
 		-- whichever ones have changed, and leave the rest as-is.
-		diffUpdate origregions regions
+		diffUpdate origlines newlines
 	| delta > 0 = do
-		-- Added more regions, so output each, with a
-		-- newline, thus scrolling the old regions up
+		-- Added more lines, so output each, with a
+		-- newline, thus scrolling the old lines up
 		-- the screen. (We can do this, because the cursor
-		-- is left below the first region.)
-		let newregions = reverse (take delta regions)
-		displayRegions newregions
-		hFlush stdout
-		-- Some existing regions may have also changed..
-		let scrolledregions = newregions ++ origregions
-		diffUpdate scrolledregions regions
+		-- is left below the first line.)
+		let addedlines = reverse (take delta newlines)
+		displayLines addedlines
+		-- Some existing lines may have also changed..
+		let scrolledlines = addedlines ++ origlines
+		diffUpdate scrolledlines newlines
 	| otherwise = do
-		-- Some regions were removed. Move up that many lines,
-		-- clearing each line, and update any changed regions.
+		-- Some lines were removed. Move up that many lines,
+		-- clearing each line, and update any changed lines.
 		replicateM_ (abs delta) $ do
 			cursorUpLine 1
 			clearLine
-		diffUpdate (drop (abs delta) origregions) regions
+		diffUpdate (drop (abs delta) origlines) newlines
   where
-	delta = length regions - length origregions
+	delta = length newlines - length origlines
 
--- TODO Rather than writing the whole text of a region, find
--- a more efficient update, reusing parts of the old content of the region.
-diffUpdate :: [Region] -> [Region] -> IO ()
-diffUpdate origregions regions = updateRegions (zip regions changed)
+-- TODO Rather than writing the whole text of a line, find
+-- a more efficient update, reusing parts of the old content of the line.
+diffUpdate :: [T.Text] -> [T.Text] -> IO ()
+diffUpdate old new = updateLines (zip new changed)
   where
-	changed = map (uncurry (/=)) (zip regions origregions) ++ repeat True
+	changed = map (uncurry (/=)) (zip new old) ++ repeat True
 
--- Displays regions that are paired with True, and skips over the rest.
--- Cursor is assumed to be just below the line of the first region at the
+-- Displays lines that are paired with True, and skips over the rest.
+-- Cursor is assumed to be just below the first line at the
 -- beginning, and is put back there at the end.
-updateRegions :: [(Region, Bool)] -> IO ()
-updateRegions l
+updateLines :: [(T.Text, Bool)] -> IO ()
+updateLines l
 	| null l' = noop
 	| otherwise = do
-		forM_ l' $ \(r, offset) -> do
+		forM_ l' $ \(t, offset) -> do
 			cursorUpLine offset
 			clearLine
-			T.hPutStr stdout (regionContent r)
+			T.hPutStr stdout t
 			hFlush stdout
 		cursorDownLine (sum (map snd l'))
 		setCursorColumn 0
@@ -464,74 +473,56 @@ changeOffsets ((r, changed):rs) n c
 	| changed = changeOffsets rs 1 ((r, n):c)
 	| otherwise = changeOffsets rs (succ n) c
 
--- Move cursor up before the regions, performs some output there,
--- which will scroll down and overwrite the regions, so 
--- redraws all the regions below.
-inAreaAbove :: Bool -> [Region] -> IO () -> IO ()
-inAreaAbove isterm regions outputter = do
+-- Move cursor up before the lines, performs some output there,
+-- which will scroll down and overwrite the lines, so 
+-- redraws all the lines below.
+inAreaAbove :: Bool -> [T.Text] -> IO () -> IO ()
+inAreaAbove isterm ls outputter = do
 	when isterm $ do
-		unless (null regions) $
-			cursorUpLine (length regions)
+		unless (null ls) $
+			cursorUpLine $ length ls
 		clearFromCursorToScreenEnd
 	outputter
 	when isterm $ do
 		setCursorColumn 0 -- just in case the output lacked a newline
-		displayRegions (reverse regions)
+		displayLines (reverse ls)
 	hFlush stdout
 
-displayRegions :: [Region] -> IO ()
-displayRegions = mapM_ $ \r -> do
-	T.hPutStr stdout (regionContent r)
+displayLines :: [T.Text] -> IO ()
+displayLines = mapM_ $ \l -> do
+	T.hPutStr stdout l
 	putChar '\n'
 
 installResizeHandler :: Maybe (IO ()) -> IO ()
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
 
-calcRegionHeight :: T.Text -> Width -> Height
-calcRegionHeight b width = sum $ 
-	map (calcLineHeight width) (T.split (== '\n') b)
-
--- Calculate the height a line would occupy if output onto a console
--- with a given width, starting from the first column.
---
--- Common ANSI escape sequences and control characters are stripped out,
--- since they do not take up space on screen.
-calcLineHeight :: Width -> T.Text -> Height
-calcLineHeight width t
-	| width < 1 || T.null t = 1 -- even an empty line is 1 line high
-	| otherwise =
-		let (q,r) = (T.length t - countInvisibles t) `quotRem` width
-		in q + if r > 0 then 1 else 0
-
--- ANSI sequences and control characters.
-countInvisibles :: T.Text -> Int
-countInvisibles = go 0 . breakesc
+-- Splits a Text into the lines it would display using when output onto
+-- a console with a given width, starting from the first column.
+calcRegionLines :: T.Text -> Width -> [T.Text]
+calcRegionLines t width
+	| width < 1 || T.null t = [t] -- even an empty text is 1 line high
+	| otherwise = go [] 0 1 (T.length t) t
   where
-	go c (beforeesc, b)
-		| T.length b <= 1 = T.length b + c'
-		| headis csi (T.drop 1 b) = countseq breakcsi
-		| headis osc (T.drop 1 b) = countseq breakosc
-		-- found an ESC but apparently not in an ANSI sequence;
-		-- count it as 1 invisible control character
-		| otherwise = go (c'+1) (breakesc (T.drop 1 b))
+	go collectedlines i displaysize len t
+		| i >= len = if i > 0
+			then reverse (t:collectedlines)
+			else reverse collectedlines
+		| t1 == '\n' = go (T.init currline:collectedlines) 0 1 (T.length rest) rest
+		-- ANSI escape sequences do not take up space on screen.
+		| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
+			'[' -> skipansi endCSI
+			']' -> skipansi endOSC
+		-- Control characters do not take up space on screen.
+		| isControl t1 = go collectedlines (i+1) displaysize len t
+		| displaysize >= width = go (currline:collectedlines) 0 1 (T.length rest) rest
+		| otherwise = go collectedlines (i+1) (displaysize+1) len t
 	  where
-		c' = c + countControlChars beforeesc
-		countseq breaker =
-			let (inseq, b') = breaker (T.drop 2 b)
-			-- add 1 for the ESC and one for the head char
-			-- that introduced the sequence, plus the length
-			-- of the rest of the sequence, plus 1 for 
-			-- the end char of the sequence.
-			in go (c'+1+1+T.length inseq+1) (breakesc (T.drop 1 b'))
+		t1 = T.index t i
+		(currline, rest) = T.splitAt (i+1) t
 
-	breakesc = T.break (== '\ESC')
-	headis c b = T.head b ==c
-	csi = '[' -- Control Sequence Introducer
-	csiend c = let o = ord c in o >= 64 && o < 127
-	breakcsi = T.break csiend
-	osc = ']' -- Operating system command
-	breakosc = T.break (== '\BEL')
-
-countControlChars :: T.Text -> Int
-countControlChars = length . filter isControl . T.unpack
+		endCSI c = let o = ord c in o >= 64 && o < 127
+		endOSC c = c == '\BEL'
+		skipansi toend = case T.findIndex toend (T.drop (i+2) t) of
+			Just csiend -> go collectedlines (i+2+csiend) (displaysize-1) len t
+			Nothing -> reverse (t:collectedlines)
