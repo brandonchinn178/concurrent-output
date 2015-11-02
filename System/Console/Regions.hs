@@ -388,7 +388,7 @@ displayThread isterm endsignal = do
 						(getlines newregions)
 				go snapshot origwidth
 			BufferChange buffers -> do
-				inAreaAbove isterm (getlines origregions) $
+				inAreaAbove isterm (length $ getlines origregions) (getlines origregions) $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
@@ -396,7 +396,7 @@ displayThread isterm endsignal = do
 					mapM (resizeRegion newwidth) orighandles
 				when isterm $
 					-- force redraw of all lines
-					inAreaAbove isterm (getlines newregions) $
+					inAreaAbove isterm (length $ getlines origregions) (getlines newregions) $
 						return ()
 				go (orighandles, newregions) newwidth
 			EndSignal () -> return ()
@@ -485,11 +485,11 @@ changeOffsets ((r, changed):rs) n c
 -- Move cursor up before the lines, performs some output there,
 -- which will scroll down and overwrite the lines, so 
 -- redraws all the lines below.
-inAreaAbove :: Bool -> [T.Text] -> IO () -> IO ()
-inAreaAbove isterm ls outputter = do
+inAreaAbove :: Bool -> Int -> [T.Text] -> IO () -> IO ()
+inAreaAbove isterm numlines ls outputter = do
 	when isterm $ do
-		unless (null ls) $
-			cursorUpLine $ length ls
+		unless (numlines < 1) $
+			cursorUpLine $ numlines
 		clearFromCursorToScreenEnd
 	outputter
 	when isterm $ do
