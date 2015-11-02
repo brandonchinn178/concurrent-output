@@ -23,5 +23,3 @@ should be under 20 line function.)
 
 	Also, once we reach the end of newline, if there is any left
 	of oldline past that point, add clearFromCursorToLineEndCode
-
-Add color to demo2.

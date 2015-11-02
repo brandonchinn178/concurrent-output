@@ -8,8 +8,8 @@ import System.Console.ANSI
 
 main = displayConsoleRegions $ do
 	mapConcurrently downline
-		[ ["foo", "bar", "baz"]
-		, ["pony", "mango", "very_large"]
+		[ [dl "pony", growingdots, dl "mango"]
+		, [dl "foo", dl "bar", dl "very large"]
 		]
 		`concurrently` mapM_ message [1..20]
 
@@ -18,14 +18,24 @@ message n = do
 	outputConcurrent ("Updated blah blah #" ++ show n ++ "\n")
 
 downline cs = withConsoleRegion Linear $ \r -> 
-	mapConcurrently (kid r) (reverse cs)
+	mapConcurrently (\a -> a r) (reverse cs)
+
+dl c parent = withConsoleRegion (InLine parent) (go 0)
   where
-	kid parent c = withConsoleRegion (InLine parent) (go c 0)
-	go c n r
+	go n r
 		| n <= 100 = do
 			setConsoleRegion r $
-				"[" ++ setSGRCode [SetColor Background Vivid Black] ++ c ++ " " ++ show n ++ "%] "
+				"[" ++ setSGRCode [SetColor Foreground Vivid Green] ++ c ++ setSGRCode [Reset] ++ " " ++ show n ++ "%] "
 			threadDelay (25000 * length c)
-			go c (n+1) r
+			go (n+1) r
 		| otherwise = finishConsoleRegion r $
 			"Downloaded " ++ c ++ ".deb"
+
+growingdots parent = withConsoleRegion (InLine parent) (go 0)
+  where
+	go n r
+		| n <= 250 = do
+			setConsoleRegion r ("[" ++ setSGRCode [SetColor Foreground Vivid Blue] ++ replicate n '.' ++ setSGRCode [Reset] ++ "] ")
+			threadDelay (100000)
+			go (n+1) r
+		| otherwise = return ()
