@@ -168,10 +168,10 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 -- or to include newlines ('\n'). Regions expand to multiple lines as
 -- necessary.
 --
--- There is limited support for including ANSI escape sequences for
--- changing the colors of all or part of a region. It will only work
--- properly when the colored part of a region is all displayed on the same
--- line. Other ANSI escape sequences, especially those doing cursor
+-- The value can include ANSI SGR escape sequences for changing
+-- the colors etc of all or part of a region.
+-- 
+-- Other ANSI escape sequences, especially those doing cursor
 -- movement, will mess up the layouts of regions. Caveat emptor.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
@@ -500,30 +500,56 @@ installResizeHandler h = void $
 
 -- Splits a Text into the lines it would display using when output onto
 -- a console with a given width, starting from the first column.
+--
+-- ANSI SGR sequences are handled specially, so that color, etc settings
+-- work despite the lines being split up, and the lines can be output
+-- indepedently. For example, "foooREDbar bazRESET" when split into lines
+-- becomes ["fooREDbarRESET", "RED bazRESET"]
 calcRegionLines :: T.Text -> Width -> [T.Text]
 calcRegionLines t width
 	| width < 1 || T.null t = [t] -- even an empty text is 1 line high
-	| otherwise = go [] 0 1 (T.length t) t
-  where
-	go collectedlines i displaysize len t
-		| i >= len = if i > 0
-			then reverse (t:collectedlines)
-			else reverse collectedlines
-		| t1 == '\n' = go (T.init currline:collectedlines) 0 1 (T.length rest) rest
-		-- ANSI escape sequences do not take up space on screen.
-		| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
-			'[' -> skipansi endCSI
-			']' -> skipansi endOSC
-		-- Control characters do not take up space on screen.
-		| isControl t1 = go collectedlines (i+1) displaysize len t
-		| displaysize >= width = go (currline:collectedlines) 0 1 (T.length rest) rest
-		| otherwise = go collectedlines (i+1) (displaysize+1) len t
-	  where
-		t1 = T.index t i
-		(currline, rest) = T.splitAt (i+1) t
+	| otherwise = calcRegionLines' width [] [] 0 1 (T.length t) t
 
-		endCSI c = let o = ord c in o >= 64 && o < 127
-		endOSC c = c == '\BEL'
-		skipansi toend = case T.findIndex toend (T.drop (i+2) t) of
-			Just csiend -> go collectedlines (i+2+csiend) (displaysize-1) len t
-			Nothing -> reverse (t:collectedlines)
+calcRegionLines' width collectedlines collectedSGR i displaysize len t
+	| i >= len = if i > 0
+		then reverse (finishline t)
+		else reverse collectedlines
+	| t1 == '\n' = calcRegionLines' width (finishline $ T.init currline)
+		[] 0 1 (T.length rest) (contSGR rest)
+	-- ANSI escape sequences do not take up space on screen.
+	| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
+		'[' -> skipansi endCSI True
+		']' -> skipansi endOSC False
+	-- Control characters do not take up space on screen.
+	| isControl t1 = calcRegionLines' width collectedlines collectedSGR (i+1) displaysize len t
+	| displaysize >= width = calcRegionLines' width (finishline currline)
+		[] 0 1 (T.length rest) (contSGR rest)
+	| otherwise = calcRegionLines' width collectedlines collectedSGR (i+1) (displaysize+1) len t
+  where
+	t1 = T.index t i
+	(currline, rest) = T.splitAt (i+1) t
+
+	endCSI c = let o = ord c in o >= 64 && o < 127
+	endOSC c = c == '\BEL'
+	endSGR = 'm'
+	skipansi toend isCSI = case T.findIndex toend (T.drop (i+2) t) of
+		Just csiend -> calcRegionLines' width collectedlines 
+			(addSGR (csiend+2)) (i+2+csiend) (displaysize-1) len t
+		Nothing -> reverse (finishline t)
+	  where
+		addSGR csiend
+			| not isCSI = collectedSGR
+			| ansicode == resetSGR = []
+			| not (T.null ansicode) && T.last ansicode == endSGR =
+				ansicode : collectedSGR
+			| otherwise = collectedSGR
+		  where
+			ansicode = T.take (csiend + 1) (T.drop i t)
+	finishline l = closeSGR l : collectedlines
+	-- Close any open SGR codes
+	closeSGR l
+		| null collectedSGR = l
+		| otherwise = l <> resetSGR
+	-- Continue any open SGR codes
+	contSGR l = mconcat (reverse collectedSGR) <> l
+	resetSGR = T.pack (setSGRCode [Reset])
