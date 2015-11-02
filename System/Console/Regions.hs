@@ -146,7 +146,6 @@ regionList :: RegionList
 regionList = unsafePerformIO newEmptyTMVarIO
 
 type Width = Int
-type Height = Int
 
 -- | A shared global console width.
 {-# NOINLINE consoleWidth #-}
@@ -518,6 +517,7 @@ calcRegionLines t width
 	| width < 1 || T.null t = [t] -- even an empty text is 1 line high
 	| otherwise = calcRegionLines' width [] [] 0 1 (T.length t) t
 
+calcRegionLines' :: Int -> [T.Text] -> [T.Text] -> Int -> Int -> Int -> T.Text -> [T.Text]
 calcRegionLines' width collectedlines collectedSGR i displaysize len t
 	| i >= len = if i > 0
 		then reverse (finishline t)
@@ -528,6 +528,7 @@ calcRegionLines' width collectedlines collectedSGR i displaysize len t
 	| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
 		'[' -> skipansi endCSI True
 		']' -> skipansi endOSC False
+		_ -> calcRegionLines' width collectedlines collectedSGR (i+1) displaysize len t
 	-- Control characters do not take up space on screen.
 	| isControl t1 = calcRegionLines' width collectedlines collectedSGR (i+1) displaysize len t
 	| displaysize >= width = calcRegionLines' width (finishline currline)
@@ -643,9 +644,9 @@ advanceLine t past invis
 			in advanceLine (T.drop (csiend+3) t)
 				(sgr:past) (addsgr sgr invis)
 		Nothing -> (Nothing, T.empty, past, invis)
-	addsgr sgr@(SGR sgrt) l
+	addsgr (SGR sgrt) l
 		| sgrt == resetSGR = filter (not . isSGR) l
-		| otherwise = sgr:l
+	addsgr s l = s:l
 
 data LineUpdate = Display T.Text | Skip [Char] | SGR T.Text | ClearToEnd
 	deriving (Eq, Show)
