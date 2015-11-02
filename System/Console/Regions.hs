@@ -554,10 +554,10 @@ calcRegionLines' width collectedlines collectedSGR i displaysize len t
 		  where
 			ansicode = T.take (csiend + 1) (T.drop i t)
 	finishline l = closeSGR l : collectedlines
-	-- Close any open SGR codes
+	-- Close any open SGR codes at end of line
 	closeSGR l
 		| null collectedSGR = l
 		| otherwise = l <> resetSGR
-	-- Continue any open SGR codes
+	-- Continue any open SGR codes from previous line
 	contSGR l = mconcat (reverse collectedSGR) <> l
 	resetSGR = T.pack (setSGRCode [Reset])
