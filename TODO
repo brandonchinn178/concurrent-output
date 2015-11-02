@@ -24,8 +24,4 @@ should be under 20 line function.)
 	Also, once we reach the end of newline, if there is any left
 	of oldline past that point, add clearFromCursorToLineEndCode
 
-The lines of each region are recalculated each time ANY region updates.
-Make regionLines :: [T.Text], which means making the console width
-available from a global TMVar.
-
 Add color to demo2.

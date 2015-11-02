@@ -4,6 +4,7 @@ import Control.Concurrent.Async
 import Control.Concurrent
 import System.Console.Concurrent
 import System.Console.Regions
+import System.Console.ANSI
 
 main = displayConsoleRegions $ do
 	mapConcurrently downline
@@ -23,7 +24,7 @@ downline cs = withConsoleRegion Linear $ \r ->
 	go c n r
 		| n <= 100 = do
 			setConsoleRegion r $
-				"[" ++ c ++ " " ++ show n ++ "%] "
+				"[" ++ setSGRCode [SetColor Background Vivid Black] ++ c ++ " " ++ show n ++ "%] "
 			threadDelay (25000 * length c)
 			go c (n+1) r
 		| otherwise = finishConsoleRegion r $

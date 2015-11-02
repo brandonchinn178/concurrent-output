@@ -34,7 +34,7 @@ ls = do
 	threadDelay 1000000
 	(Nothing, Nothing, Nothing, p) <- createProcessConcurrent (proc "ls" ["-C"])
 	outputConcurrent "started running ls >>>"
-	_ <- waitForProcess p
+	_ <- waitForProcessConcurrent p
 	outputConcurrent "<<< ls is done!\n"
 	return ()
 	
