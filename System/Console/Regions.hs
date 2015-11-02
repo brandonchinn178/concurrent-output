@@ -506,7 +506,7 @@ installResizeHandler :: Maybe (IO ()) -> IO ()
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
 
--- Splits a Text into the lines it would display using when output onto
+-- | Splits a Text into the lines it would display using when output onto
 -- a console with a given width, starting from the first column.
 --
 -- ANSI SGR sequences are handled specially, so that color, etc settings
@@ -537,9 +537,6 @@ calcRegionLines' width collectedlines collectedSGR i displaysize len t
 	t1 = T.index t i
 	(currline, rest) = T.splitAt (i+1) t
 
-	endCSI c = let o = ord c in o >= 64 && o < 127
-	endOSC c = c == '\BEL'
-	endSGR = 'm'
 	skipansi toend isCSI = case T.findIndex toend (T.drop (i+2) t) of
 		Just csiend -> calcRegionLines' width collectedlines 
 			(addSGR (csiend+2)) (i+2+csiend) (displaysize-1) len t
@@ -560,4 +557,130 @@ calcRegionLines' width collectedlines collectedSGR i displaysize len t
 		| otherwise = l <> resetSGR
 	-- Continue any open SGR codes from previous line
 	contSGR l = mconcat (reverse collectedSGR) <> l
-	resetSGR = T.pack (setSGRCode [Reset])
+
+resetSGR :: T.Text
+resetSGR = T.pack (setSGRCode [Reset])
+
+endCSI :: Char -> Bool
+endCSI c = let o = ord c in o >= 64 && o < 127
+
+endOSC :: Char -> Bool
+endOSC c = c == '\BEL'
+
+endSGR :: Char
+endSGR = 'm'
+
+-- | Finds the least expensive output to make a console that was displaying
+-- the old line display the new line. Cursor starts at far left.
+--
+-- Basically, loop through and find spans where the old and new line are
+-- the same. Generate cursorForwardCode ANSI sequences to skip over those
+-- spans, unless such a sequence would be longer than the span it's skipping.
+--
+-- Since ANSI sequences can be present in the line, need to take them
+-- into account. Generally, each of the sequences in new has to be included,
+-- even if old contained the same sequence:
+--
+-- > old: GREENfoofoofooREDbarbarbarRESETbaz
+-- > new: GREENfoofoofooREDxarbarbaxRESETbaz
+-- > ret: GREEN-------->REDx------>yRESET
+--
+-- (The first GREEN does not effect any output text, so it can be elided.)
+-- 
+-- Also, despite old having the same second span as new, in the same
+-- location, that span has to be re-emitted because its color changed:
+-- 
+-- > old: GREENfoofooREDbarbarbarbarbar
+-- > new: GREENfoofoofooTANbarbarbar
+-- > ret: GREEN----->fooTANbarbarbarCLEARREST
+--
+-- Also note above that the sequence has to clear the rest of the line,
+-- since the new line is shorter than the old.
+calcLineUpdate :: T.Text -> T.Text -> [LineUpdate]
+calcLineUpdate old new = 
+	reverse $ go
+		(advanceLine old [] [])
+		(advanceLine new [] [])
+  where
+	go (Just _, _, _, _) (Nothing, _, past, _) = ClearToEnd : past
+	go (Nothing, _, _, _) (Nothing, _, past, _) = past
+	go (Nothing, _, _, _) (Just n, ns, past, _) =
+		Display ns : Display (T.singleton n) : past
+	go (Just o, os, _, oinvis) (Just n, ns, past, ninvis)
+		| o == n && oinvis == ninvis = go
+			(advanceLine os [] oinvis)
+			(advanceLine ns (Skip [o] : past) ninvis)
+		| otherwise = go
+			(advanceLine os [] oinvis)
+			(advanceLine ns (Display (T.singleton n) : past) ninvis)
+
+type Past = [LineUpdate]
+type Invis = [LineUpdate]
+
+-- Find next character of t that is not a ANSI escape sequence
+-- or control char. Any such passed on the way to the character
+-- are prepended to past, and added to invis.
+--
+-- resetSGR is handled specially; it causes all SGRs to be removed from
+-- invis, It's still prepended to past.
+advanceLine :: T.Text -> Past -> Invis -> (Maybe Char, T.Text, Past, Invis)
+advanceLine t past invis
+	| T.null t = (Nothing, T.empty, past, invis)
+	| otherwise = case T.head t of
+		'\ESC' -> case T.drop 1 t of
+			t' | T.null t' -> advanceLine (T.drop 1 t)
+				(Skip "\ESC":past) (Skip "\ESC":invis)
+			   | otherwise -> case T.head t' of
+			   	'[' -> skipansi endCSI
+				']' -> skipansi endOSC
+				c -> (Just c, T.drop 2 t, Skip "\ESC":past, Skip "\ESC":invis)
+		c | isControl c -> advanceLine (T.drop 1 t) (Skip [c]:past) (Skip [c]:invis)
+		  | otherwise -> (Just c, T.drop 1 t, past, invis)
+  where
+	skipansi toend = case T.findIndex toend (T.drop 2 t) of
+		Just csiend -> 
+			let sgr = SGR (T.take (csiend+3) t)
+			in advanceLine (T.drop (csiend+3) t)
+				(sgr:past) (addsgr sgr invis)
+		Nothing -> (Nothing, T.empty, past, invis)
+	addsgr sgr@(SGR sgrt) l
+		| sgrt == resetSGR = filter (not . isSGR) l
+		| otherwise = sgr:l
+
+data LineUpdate = Display T.Text | Skip [Char] | SGR T.Text | ClearToEnd
+	deriving (Eq, Show)
+
+isSGR :: LineUpdate -> Bool
+isSGR (SGR _) = True
+isSGR _ = False
+
+genLineUpdate :: [LineUpdate] -> T.Text
+genLineUpdate l = T.concat $ map tot (optimiseLineUpdate l)
+  where
+	tot (Display t) = t
+	tot (Skip s)
+		-- length (cursorForwardCode 1) == 4 so there's no point
+		-- generating that for a skip of less than 5.
+		| len < 5 = T.pack s
+		| otherwise = T.pack (cursorForwardCode len)
+	  where
+		len = length s
+	tot (SGR t) = t
+	tot ClearToEnd = T.pack clearFromCursorToLineEndCode
+
+optimiseLineUpdate :: [LineUpdate] -> [LineUpdate]
+optimiseLineUpdate = go []
+  where
+	-- elide trailing Skips and SGRs at end
+	go (Skip _:rest) [] = go rest []
+	go (SGR _:rest) [] = go rest []
+	go c [] = reverse c
+	-- combine adjacent Skips
+	go c (Skip s:Skip s':rest) = go c (Skip (s++s'):rest)
+	-- A Skip before a SGR is the same as as SGR before a Skip.
+	-- Reorder to allow combining more Skips.
+	go c (Skip s:SGR t:rest) = go c (SGR t:Skip s:rest)
+	-- TODO handle adjacent SGRs; sometimes the first one is
+	-- canceled out by the second, if not they can combine into one
+	-- that uses less space.
+	go c (v:rest) = go (v:c) rest
