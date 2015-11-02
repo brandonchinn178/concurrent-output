@@ -1,3 +1,31 @@
 Optimize line update, avoiding outputting characters already on-screen (aka
 what curses does, but this is portable to even windows, so no curses. Anway,
 should be under 20 line function.)
+
+	loop through newline
+		if ansi or control char
+			then preserve it
+				-- Note that it's preserved even when
+				-- the same in oldline.
+				-- This way:
+				-- old: foofoofooREDbarbarbarNORMALbaz
+				-- new: foofoofooREDxarbarbaxNORMALbaz
+				-- ===: -------->REDx-------xNORMAL
+			else if past end of oldline then
+				use rest of newline
+				else if newline !! i == oldline !! i
+					then continue forward 1 char at a time until different
+						use (cursorForwardCode n)
+					else use (newline !! i)
+
+	Note that length (cursorForwardCode 1) = 4, so there's no point
+	in finding smaller common chunks.
+
+	Also, once we reach the end of newline, if there is any left
+	of oldline past that point, add clearFromCursorToLineEndCode
+
+The lines of each region are recalculated each time ANY region updates.
+Make regionLines :: [T.Text], which means making the console width
+available from a global TMVar.
+
+Add color to demo2.

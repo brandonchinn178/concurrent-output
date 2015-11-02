@@ -164,14 +164,15 @@ regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Sets the value to display within a console region.
 --
--- It's fine for the value to be longer than the terminal is wide.
--- Regions expand to multiple lines if necessary.
+-- It's fine for the value to be longer than the terminal is wide,
+-- or to include newlines ('\n'). Regions expand to multiple lines as
+-- necessary.
 --
--- The value of a region can contain newlines ('\n'). And it's ok to
--- include ANSI escape sequences for changing colors, or setting the
--- terminal title. However, other ANSI escape sequences, especially
--- those doing cursor movement, will mess up the layouts of regions.
--- Caveat emptor.
+-- There is limited support for including ANSI escape sequences for
+-- changing the colors of all or part of a region. It will only work
+-- properly when the colored part of a region is all displayed on the same
+-- line. Other ANSI escape sequences, especially those doing cursor
+-- movement, will mess up the layouts of regions. Caveat emptor.
 setConsoleRegion :: Outputable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
