@@ -68,7 +68,7 @@ module System.Console.Regions (
 	withConsoleRegion,
 	openConsoleRegion,
 	closeConsoleRegion,
-	-- * Output
+	-- * Display
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
