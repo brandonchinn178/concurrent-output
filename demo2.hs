@@ -4,8 +4,10 @@ import System.Console.Concurrent
 import System.Console.Regions
 import System.Console.Terminal.Size
 import qualified Data.Text as T
-import Data.List
 import Control.Concurrent.STM
+import Control.Applicative
+import Data.Time.Clock
+import Control.Monad
 
 main = displayConsoleRegions $ mapConcurrently id
 	[ spinner 100 1 "Pinwheels!!" setConsoleRegion "/-\\|" (withtitle 1)
@@ -15,16 +17,6 @@ main = displayConsoleRegions $ mapConcurrently id
 	, spinner  10 9 "Countdowns!" setConsoleRegion
 		(reverse [1..10])
 		(\t n -> t ++ show (head n))
-	, do
-		r <- openConsoleRegion Linear
-		setConsoleRegion r $ do
-		 	sz <- readTVar consoleSize
-	 		return $ T.pack $ intercalate " "
-	 			[ "size:"
-				, show (width sz)
-	 			, "x"
-				, show (height sz)
-	 			]
 	]
   where
 	withtitle n t s = t ++ take n s

@@ -28,6 +28,7 @@ Extra-Source-Files:
   demo2.hs
   demo3.hs
   aptdemo.hs
+  stmdemo.hs
 
 Library
   GHC-Options: -Wall -fno-warn-tabs -O2

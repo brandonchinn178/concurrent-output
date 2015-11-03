@@ -1,3 +1,13 @@
+concurrent-output (1.2.1) UNRELEASED; urgency=medium
+
+  * The contents of a Region can now be set to a STM Text
+    transaction. Their display will be automatically updated whenever the
+    transaction's value changes.
+  * Removed updateRegionListSTM, and export regionList instead, which is
+    more general-purpose.
+
+ -- Joey Hess <id@joeyh.name>  Tue, 03 Nov 2015 13:34:20 -0400
+
 concurrent-output (1.2.0) unstable; urgency=medium
 
   * Avoid crash when not all of a program's output is consumed, as
