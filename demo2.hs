@@ -12,7 +12,7 @@ import Control.Monad
 main = displayConsoleRegions $ mapConcurrently id
 	[ spinner 100 1 "Pinwheels!!" setConsoleRegion "/-\\|" (withtitle 1)
 	, spinner 100 1 "Bubbles!!!!" setConsoleRegion ".oOo." (withtitle 1)
-	, spinner 100 1 "Dots......!" appendConsoleRegion "."  (const (take 1))
+	, spinner 100 1 "Dots......!" appendConsoleRegion "."  (const (take 3))
 	, spinner  30 2 "KleisiFish?" setConsoleRegion "  <=<   <=<  " (withtitle 10)
 	, spinner  10 9 "Countdowns!" setConsoleRegion
 		(reverse [1..10])

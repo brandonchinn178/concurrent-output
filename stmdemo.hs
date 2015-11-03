@@ -25,7 +25,7 @@ infoRegion = do
 			, show (width sz)
  			, "x"
 			, show (height sz)
-			, "regions"
+			, "regions: "
 			, show (length regions)
  			]
 

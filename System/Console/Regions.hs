@@ -417,7 +417,7 @@ data DisplayChange
 	| TerminalResize Width
 	| EndSignal ()
 
-type RegionSnapshot = ([ConsoleRegionHandle], [Region], [T.Text])
+type RegionSnapshot = ([ConsoleRegionHandle], [Region], [[T.Text]])
 
 displayThread :: Bool -> TSem -> IO ()
 displayThread isterm endsignal = do
@@ -441,16 +441,16 @@ displayThread isterm endsignal = do
 		case change of
 			RegionChange snapshot@(_, _, newlines) -> do
 				when isterm $ do
-					changedLines origlines newlines
+					changedLines (concat origlines) (concat newlines)
 				go snapshot origwidth
 			BufferChange buffers -> do
-				inAreaAbove isterm (length origlines) origlines $
+				inAreaAbove isterm (length $ concat origlines) (concat origlines) $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
 				(newregions, lls) <- unzip <$> 
 					atomically (mapM (resizeRegion newwidth) orighandles)
-				let newlines = concatMap reverse lls
+				let newlines = map reverse lls
 				when isterm $ do
 					-- A resize can leave the cursor
 					-- in a fairly undefined location,
@@ -459,7 +459,7 @@ displayThread isterm endsignal = do
 					-- cursor to top of screen, clear
 					-- entire screen, and redisplay.
 					setCursorPosition 0 0
-					inAreaAbove isterm 0 newlines $
+					inAreaAbove isterm 0 (concat newlines) $
 						return ()
 				go (orighandles, newregions, newlines) newwidth
 			EndSignal () -> return ()
@@ -481,18 +481,19 @@ regionListWaiter (orighandles, _origregions, origlines) = do
 regionWaiter :: RegionSnapshot -> Width -> STM RegionSnapshot
 regionWaiter (orighandles, _origregions, origlines) width = do
 	rs <- readRegions orighandles
-	(changed, rcs) <- unzip <$> mapM getr (zip rs (origlines ++ repeat T.empty))
-	unless (or changed)
+	newlines <- mapM getr (zip rs (origlines ++ repeat [T.empty]))
+	unless (newlines /= origlines)
 		retry
-	return (orighandles, rs, rcs)
+	return (orighandles, rs, newlines)
   where
-	getr (r, oc) = do
-		c <- readRegionContent (regionContent r)
-		if c /= oc
-			then do
-				writeTVar (regionLines r) (calcRegionLines c width)
-				return (True, c)
-			else return (False, c)
+	getr (r, ols) = case regionContent r of
+		RegionContent tv -> reverse <$> readTVar (regionLines r)
+		RegionContentSTM a -> do
+			c <- a
+			let ls = reverse $ calcRegionLines c width
+			when (ls /= ols) $
+				writeTVar (regionLines r) ls
+			return ls
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time!
