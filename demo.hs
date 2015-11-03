@@ -4,7 +4,6 @@ import Control.Concurrent.STM
 import System.Console.Concurrent
 import System.Console.Regions
 import System.Process
-import System.Console.Terminal.Size
 import qualified Data.Text as T
 import Data.List
 
@@ -12,7 +11,6 @@ main = displayConsoleRegions $ do
 	mapConcurrently download [1..5]
 		`concurrently` mapM_ message [1..15]
 		`concurrently` ls
-		`concurrently` showsz
 
 message :: Int -> IO ()
 message n = do
@@ -42,15 +40,3 @@ ls = do
 	_ <- waitForProcessConcurrent p
 	outputConcurrent "<<< ls is done!\n"
 	return ()
-	
-showsz :: IO ()
-showsz = do
-	r <- openConsoleRegion Linear
-	setConsoleRegion r $ do
-		sz <- readTVar consoleSize
-		return $ T.pack $ intercalate " "
-			[ "size:"
-			, show (width sz)
-			, "x"
-			, show (height sz)
-			]
