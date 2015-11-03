@@ -395,9 +395,15 @@ displayThread isterm endsignal = do
 			TerminalResize newwidth -> do
 				newregions <- atomically $
 					mapM (resizeRegion newwidth) orighandles
-				when isterm $
-					-- force redraw of all lines
-					inAreaAbove isterm (length $ getlines origregions) (getlines newregions) $
+				when isterm $ do
+					-- A resize can leave the cursor
+					-- in a fairly undefined location,
+					-- if it occurred while a screen
+					-- draw was in progress. Move the
+					-- cursor to top of screen, clear
+					-- entire screen, and redisplay.
+					setCursorPosition 0 0
+					inAreaAbove isterm 0 (getlines newregions) $
 						return ()
 				go (orighandles, newregions) newwidth
 			EndSignal () -> return ()
