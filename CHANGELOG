@@ -1,4 +1,4 @@
-concurrent-output (1.2.0) UNRELEASED; urgency=medium
+concurrent-output (1.2.0) unstable; urgency=medium
 
   * Avoid crash when not all of a program's output is consumed, as
     happens when eg, piping to head(1).
@@ -11,7 +11,7 @@ concurrent-output (1.2.0) UNRELEASED; urgency=medium
   * Multi-line regions now supported.
   * Optimize region update, avoiding outputting characters already on-screen.
 
- -- Joey Hess <id@joeyh.name>  Sat, 31 Oct 2015 19:22:05 -0400
+ -- Joey Hess <id@joeyh.name>  Mon, 02 Nov 2015 23:25:40 -0400
 
 concurrent-output (1.1.0) unstable; urgency=medium
 

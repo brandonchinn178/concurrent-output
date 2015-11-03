@@ -68,7 +68,7 @@ module System.Console.Regions (
 	withConsoleRegion,
 	openConsoleRegion,
 	closeConsoleRegion,
-	-- * Region contents
+	-- * Display
 	Regionable,
 	setConsoleRegion,
 	appendConsoleRegion,
@@ -125,6 +125,8 @@ import System.IO
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Signals
 import System.Posix.Signals.Exts
+import Text.Read
+import Data.List
 
 import System.Console.Concurrent
 import Utility.Monad
@@ -141,8 +143,8 @@ import Utility.Exception
 -- > bbbbbbbbbbbbbbb -- Linear
 -- > bbb............       (expanded to multiple lines)
 -- > ccccccccc...... -- Linear
--- > ddd eee fffffff -- [InLine]
--- > ffff ggggg.....       (expanded to multiple lines)
+-- > ddddeeeefffffff -- [InLine]
+-- > fffffggggg.....       (expanded to multiple lines)
 -- > 
 data RegionLayout = Linear | InLine ConsoleRegionHandle
 	deriving (Eq)
@@ -271,11 +273,12 @@ readRegionContent :: RegionContent -> STM T.Text
 readRegionContent (RegionContent t) = readTVar t
 readRegionContent (RegionContentSTM a) = a
 
-resizeRegion :: Width -> ConsoleRegionHandle -> STM ()
+resizeRegion :: Width -> ConsoleRegionHandle -> STM Region
 resizeRegion width (ConsoleRegionHandle tv) = do
 	r <- readTVar tv
 	t <- readRegionContent (regionContent r)
 	writeTVar (regionLines r) (calcRegionLines t width)
+	return r
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
@@ -449,8 +452,20 @@ displayThread isterm endsignal = do
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
-				atomically $ mapM (resizeRegion newwidth) orighandles
-				go (orighandles, origregions, origlines) newwidth
+				newregions <- atomically $
+					mapM (resizeRegion newwidth) orighandles
+				newlines <- getlines newregions
+				when isterm $ do
+					-- A resize can leave the cursor
+					-- in a fairly undefined location,
+					-- if it occurred while a screen
+					-- draw was in progress. Move the
+					-- cursor to top of screen, clear
+					-- entire screen, and redisplay.
+					setCursorPosition 0 0
+					inAreaAbove isterm 0 newlines $
+						return ()
+				go (orighandles, newregions, newlines) newwidth
 			EndSignal () -> return ()
 	getlines rs = atomically $ concat
 		<$> mapM (\r -> reverse <$> readTVar (regionLines r)) rs
@@ -513,36 +528,33 @@ changedLines origlines newlines
   where
 	delta = length newlines - length origlines
 
--- TODO Rather than writing the whole text of a line, find
--- a more efficient update, reusing parts of the old content of the line.
 diffUpdate :: [T.Text] -> [T.Text] -> IO ()
-diffUpdate old new = updateLines (zip new changed)
+diffUpdate old new = updateLines (zip (zip new changed) old)
   where
 	changed = map (uncurry (/=)) (zip new old) ++ repeat True
+
+changeOffsets :: [((r, Bool), r)] -> Int -> [((r, Int), r)] -> [((r, Int), r)]
+changeOffsets [] _ c = reverse c
+changeOffsets (((new, changed), old):rs) n c
+	| changed = changeOffsets rs 1 (((new, n), old):c)
+	| otherwise = changeOffsets rs (succ n) c
 
 -- Displays lines that are paired with True, and skips over the rest.
 -- Cursor is assumed to be just below the first line at the
 -- beginning, and is put back there at the end.
-updateLines :: [(T.Text, Bool)] -> IO ()
+updateLines :: [((T.Text, Bool), T.Text)] -> IO ()
 updateLines l
 	| null l' = noop
 	| otherwise = do
-		forM_ l' $ \(t, offset) -> do
+		forM_ l' $ \((newt, offset), oldt) -> do
 			cursorUpLine offset
-			clearLine
-			T.hPutStr stdout t
-			hFlush stdout
-		cursorDownLine (sum (map snd l'))
+			T.hPutStr stdout $ 
+				genLineUpdate $ calcLineUpdate oldt newt
+		cursorDownLine (sum (map (snd . fst) l'))
 		setCursorColumn 0
 		hFlush stdout
   where
 	l' = changeOffsets l 1 []
-
-changeOffsets :: [(r, Bool)] -> Int -> [(r, Int)] -> [(r, Int)]
-changeOffsets [] _ c = reverse c
-changeOffsets ((r, changed):rs) n c
-	| changed = changeOffsets rs 1 ((r, n):c)
-	| otherwise = changeOffsets rs (succ n) c
 
 -- Move cursor up before the lines, performs some output there,
 -- which will scroll down and overwrite the lines, so 
@@ -735,16 +747,37 @@ genLineUpdate l = T.concat $ map tot (optimiseLineUpdate l)
 optimiseLineUpdate :: [LineUpdate] -> [LineUpdate]
 optimiseLineUpdate = go []
   where
-	-- elide trailing Skips and SGRs at end
+	-- elide trailing Skips
 	go (Skip _:rest) [] = go rest []
-	go (SGR _:rest) [] = go rest []
+	-- elide SGRs at the end of the line, except for the reset SGR
+	go (SGR t:rest) [] | t /= resetSGR = go rest []
 	go c [] = reverse c
-	-- combine adjacent Skips
-	go c (Skip s:Skip s':rest) = go c (Skip (s++s'):rest)
-	-- A Skip before a SGR is the same as as SGR before a Skip.
-	-- Reorder to allow combining more Skips.
-	go c (Skip s:SGR t:rest) = go c (SGR t:Skip s:rest)
-	-- TODO handle adjacent SGRs; sometimes the first one is
-	-- canceled out by the second, if not they can combine into one
-	-- that uses less space.
+	-- combine adjacent SGRs and Skips
+	go c (SGR t1:Skip s:SGR t2:rest) = tryharder c (SGR (combineSGR t1 t2):Skip s:rest)
+	go c (Skip s:Skip s':rest) = tryharder c (Skip (s++s'):rest)
+	go c (SGR t1:SGR t2:rest) = tryharder c (SGR (combineSGR t1 t2):rest)
 	go c (v:rest) = go (v:c) rest
+	tryharder c l = go [] (reverse c ++ l)
+
+-- Parse and combine 2 ANSI SGR sequences into one.
+combineSGR :: T.Text -> T.Text -> T.Text
+combineSGR a b = case combineSGRCodes (codes a) (codes b) of
+	Nothing -> a <> b
+	Just cs -> T.pack $ "\ESC[" ++ intercalate ";" (map show cs) ++ "m"
+  where
+	codes = map (readMaybe . T.unpack) .
+		T.split (== ';') . T.drop 2 . T.init
+
+-- Prefers values from the second sequence when there's a conflict with
+-- values from the first sequence.
+combineSGRCodes :: [Maybe Int] -> [Maybe Int] -> Maybe [Int]
+combineSGRCodes as bs =
+	map snd . nubBy (\a b -> fst a == fst b) <$> mapM range (reverse bs ++ reverse as)
+  where
+	range Nothing = Nothing
+	range (Just x)
+		| x >= 30 && x <= 37 = Just (Foreground, x)
+		| x >= 40 && x <= 47 = Just (Background, x)
+		| x >= 90 && x <= 97 = Just (Foreground, x)
+		| x >= 100 && x <= 107 = Just (Background, x)
+		| otherwise = Nothing
