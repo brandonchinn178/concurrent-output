@@ -474,9 +474,6 @@ updateLines l
 			cursorUpLine offset
 			T.hPutStr stdout $ 
 				genLineUpdate $ calcLineUpdate oldt newt
-			T.hPutStr stderr $ 
-				genLineUpdate $ calcLineUpdate oldt newt
-			hFlush stdout
 		cursorDownLine (sum (map (snd . fst) l'))
 		setCursorColumn 0
 		hFlush stdout
@@ -674,9 +671,10 @@ genLineUpdate l = T.concat $ map tot (optimiseLineUpdate l)
 optimiseLineUpdate :: [LineUpdate] -> [LineUpdate]
 optimiseLineUpdate = go []
   where
-	-- elide trailing Skips and SGRs at end
+	-- elide trailing Skips
 	go (Skip _:rest) [] = go rest []
-	go (SGR _:rest) [] = go rest []
+	-- elide SGRs at the end of the line, except for the reset SGR
+	go (SGR t:rest) [] | t /= resetSGR = go rest []
 	go c [] = reverse c
 	-- combine adjacent SGRs and Skips
 	go c (SGR t1:Skip s:SGR t2:rest) = tryharder c (SGR (combineSGR t1 t2):Skip s:rest)
