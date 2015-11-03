@@ -68,8 +68,8 @@ module System.Console.Regions (
 	withConsoleRegion,
 	openConsoleRegion,
 	closeConsoleRegion,
-	-- * Display
-	Regionable,
+	-- * Region display
+	Displayable(..),
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
@@ -79,12 +79,13 @@ module System.Console.Regions (
 	-- once the transaction completes the console will be updated
 	-- a single time to reflect all the changes made.
 	openConsoleRegionSTM,
+	newConsoleRegionSTM,
 	closeConsoleRegionSTM,
 	setConsoleRegionSTM,
 	appendConsoleRegionSTM,
 	-- * STM regions
 	--
-	-- | The `Regionable` instance for STM text can be used to
+	-- | The `Displayable` instance for STM text can be used to
 	-- make regions that automatically update whenever there's
 	-- a change to any of the STM values that they use.
 	--
@@ -104,7 +105,11 @@ module System.Console.Regions (
 	-- >		, show (height sz)
 	-- > 		]
 	-- >
+	RegionContent(..),
+	readRegionContent,
 	consoleSize,
+	Width,
+	consoleWidth,
 	regionList,
 ) where
 
@@ -182,6 +187,7 @@ consoleSize = unsafePerformIO $ newTVarIO $
 
 type Width = Int
 
+-- Get the width from the `consoleSize`
 consoleWidth :: STM Width
 consoleWidth = Console.width <$> readTVar consoleSize
 
@@ -190,14 +196,14 @@ consoleWidth = Console.width <$> readTVar consoleSize
 regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
--- | Values that can occupy a `Region`.
-class Regionable v where
+-- | Values that can be displayed in a region.
+class Displayable v where
 	toRegionContent :: v -> STM RegionContent
 
-instance Regionable String where
+instance Displayable String where
 	toRegionContent = fromOutput
 
-instance Regionable T.Text where
+instance Displayable T.Text where
 	toRegionContent = fromOutput
 
 fromOutput :: Outputable v => v -> STM RegionContent
@@ -207,7 +213,7 @@ fromOutput v = RegionContent <$> newTVar (toOutput v)
 --
 -- Any change to the values that action reads will result in an immediate
 -- refresh of the display.
-instance Regionable (STM T.Text) where
+instance Displayable (STM T.Text) where
 	toRegionContent = pure . RegionContentSTM
 
 -- | Sets the value to display within a console region.
@@ -221,11 +227,11 @@ instance Regionable (STM T.Text) where
 -- 
 -- Other ANSI escape sequences, especially those doing cursor
 -- movement, will mess up the layouts of regions. Caveat emptor.
-setConsoleRegion :: Regionable v => ConsoleRegionHandle -> v -> IO ()
+setConsoleRegion :: Displayable v => ConsoleRegionHandle -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
 -- | STM version of `setConsoleRegion`
-setConsoleRegionSTM :: Regionable v => ConsoleRegionHandle -> v -> STM ()
+setConsoleRegionSTM :: Displayable v => ConsoleRegionHandle -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
 	width <- consoleWidth
@@ -260,18 +266,23 @@ appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 modifyRegion :: Region -> Width -> (RegionContent -> STM RegionContent) -> STM Region
 modifyRegion r width f = do
 	rc <- f (regionContent r)
-	t <- readRegionContent rc
+	t <- readRegionContent' rc
 	writeTVar (regionLines r) (calcRegionLines t width)
 	return $ r { regionContent = rc }
 
-readRegionContent :: RegionContent -> STM T.Text
-readRegionContent (RegionContent t) = readTVar t
-readRegionContent (RegionContentSTM a) = a
+-- | Reads the content of a region.
+readRegionContent :: ConsoleRegionHandle -> STM T.Text
+readRegionContent (ConsoleRegionHandle tv) =
+	readRegionContent' . regionContent =<< readTVar tv
+
+readRegionContent' :: RegionContent -> STM T.Text
+readRegionContent' (RegionContent t) = readTVar t
+readRegionContent' (RegionContentSTM a) = a
 
 resizeRegion :: Width -> ConsoleRegionHandle -> STM (Region, [T.Text])
 resizeRegion width (ConsoleRegionHandle tv) = do
 	r <- readTVar tv
-	t <- readRegionContent (regionContent r)
+	t <- readRegionContent' (regionContent r)
 	let ls = calcRegionLines t width
 	writeTVar (regionLines r) ls
 	return (r, ls)
@@ -283,15 +294,31 @@ withConsoleRegion l = bracketIO (openConsoleRegion l) closeConsoleRegion
 
 -- | Opens a new console region for output.
 openConsoleRegion :: RegionLayout -> IO ConsoleRegionHandle
-openConsoleRegion = atomically . openConsoleRegionSTM
+openConsoleRegion ly = atomically $ openConsoleRegionSTM ly T.empty
 
 -- | STM version of `openConsoleRegion`. Allows atomically opening multiple
 -- regions at the same time, which guarantees they are adjacent.
 --
 -- > [r1, r2, r3] <- atomically $
--- >	replicateM 3 (openConsoleRegionSTM Linear)
-openConsoleRegionSTM :: RegionLayout -> STM ConsoleRegionHandle
-openConsoleRegionSTM ly = do
+-- >	replicateM 3 (openConsoleRegionSTM Linear T.empty)
+openConsoleRegionSTM :: Displayable v => RegionLayout -> v -> STM ConsoleRegionHandle
+openConsoleRegionSTM ly v = do
+	h <- newConsoleRegionSTM ly T.empty
+	case ly of
+		Linear -> do
+			v <- tryTakeTMVar regionList
+			case v of
+				Just l -> do putTMVar regionList (h:l)
+				-- displayConsoleRegions is not active, so
+				-- it's not put on any list, and won't display
+				Nothing -> return ()
+		InLine parent -> addChild h parent
+	setConsoleRegionSTM h v
+	return h
+
+-- | Makes a new region, but does not add it to the display.
+newConsoleRegionSTM :: Displayable v => RegionLayout -> v -> STM ConsoleRegionHandle
+newConsoleRegionSTM ly v = do
 	width <- consoleWidth
 	rc <- newTVar mempty
 	ls <- newTVar $ calcRegionLines mempty width
@@ -302,16 +329,7 @@ openConsoleRegionSTM ly = do
 		, regionChildren = Nothing
 		}
 	h <- ConsoleRegionHandle <$> newTVar r
-	case ly of
-		Linear -> do
-			v <- tryTakeTMVar regionList
-			case v of
-				Just l -> do putTMVar regionList (h:l)
-				-- displayConsoleRegions is not active, so
-				-- it's not put on any list, and won't display
-				Nothing -> return ()
-		InLine parent -> addChild h parent
-
+	setConsoleRegionSTM h v
 	return h
 
 -- | Closes a console region. Once closed, the region is removed from the
@@ -362,10 +380,9 @@ refreshParent (ConsoleRegionHandle pv) = do
 	case regionChildren p of
 		Nothing -> return ()
 		Just l -> do
-			cs <- forM l $ \child@(ConsoleRegionHandle cv) -> do
+			cs <- forM l $ \child -> do
 				refreshParent child
-				readRegionContent
-					=<< regionContent <$> readTVar cv
+				readRegionContent child
 			let !c = mconcat cs
 			rc <- newTVar c
 			let p' = p { regionContent = RegionContent rc }
@@ -487,7 +504,7 @@ regionWaiter (orighandles, _origregions, origlines) width = do
 	return (orighandles, rs, newlines)
   where
 	getr (r, ols) = case regionContent r of
-		RegionContent tv -> reverse <$> readTVar (regionLines r)
+		RegionContent _ -> reverse <$> readTVar (regionLines r)
 		RegionContentSTM a -> do
 			c <- a
 			let ls = reverse $ calcRegionLines c width
