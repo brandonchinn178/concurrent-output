@@ -120,8 +120,8 @@ import Utility.Exception
 -- > bbbbbbbbbbbbbbb -- Linear
 -- > bbb............       (expanded to multiple lines)
 -- > ccccccccc...... -- Linear
--- > ddd eee fffffff -- [InLine]
--- > ffff ggggg.....       (expanded to multiple lines)
+-- > ddddeeeefffffff -- [InLine]
+-- > fffffggggg.....       (expanded to multiple lines)
 -- > 
 data RegionLayout = Linear | InLine ConsoleRegionHandle
 	deriving (Eq)
