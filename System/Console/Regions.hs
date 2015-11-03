@@ -68,7 +68,8 @@ module System.Console.Regions (
 	withConsoleRegion,
 	openConsoleRegion,
 	closeConsoleRegion,
-	-- * Output
+	-- * Region contents
+	Regionable,
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
@@ -82,6 +83,28 @@ module System.Console.Regions (
 	setConsoleRegionSTM,
 	appendConsoleRegionSTM,
 	updateRegionListSTM,
+	-- * STM regions
+	--
+	-- | The `Regionable` instance for STM text can be used to
+	-- make regions that update whenever a STM value changes.
+	--
+	-- For example, a region that displays the screen size,
+	-- and automatically refreshes it:
+	--
+	-- > import System.Console.Terminal.Size
+	-- > import qualified Data.Text as T
+	--
+	-- > openConsoleRegion $ \r -> setConsoleRegion r $ do
+	-- > 	sz <- consoleSize
+	-- > 	return $ T.pack $ intercalate " "
+	-- > 		[ "size:"
+	-- >		, show (width sz)
+	-- > 		, "x"
+	-- >		, show (height sz)
+	-- > 		]
+	-- >
+	--
+	consoleSize,
 ) where
 
 import Data.Monoid
@@ -129,7 +152,7 @@ newtype ConsoleRegionHandle = ConsoleRegionHandle (TVar Region)
 
 data Region = Region
 	{ regionContent :: RegionContent
-	, regionLines :: [T.Text] -- ^ cache of regionContent
+	, regionLines :: TVar [T.Text] -- ^ cache of regionContent
 	, regionLayout :: RegionLayout
 	, regionChildren :: Maybe [ConsoleRegionHandle]
 	}
@@ -145,12 +168,17 @@ type RegionList = TMVar [ConsoleRegionHandle]
 regionList :: RegionList
 regionList = unsafePerformIO newEmptyTMVarIO
 
+-- | On unix systems, this TVar is automatically updated when the
+-- terminal is resized.
+{-# NOINLINE consoleSize #-}
+consoleSize :: TVar (Console.Window Int)
+consoleSize = unsafePerformIO $ newTVarIO $ 
+	Console.Window { Console.width = 80, Console.height = 25}
+
 type Width = Int
 
--- | A shared global console width.
-{-# NOINLINE consoleWidth #-}
-consoleWidth :: TVar Width
-consoleWidth = unsafePerformIO (newTVarIO 80)
+consoleWidth :: STM Width
+consoleWidth = Console.width <$> readTVar consoleSize
 
 -- | Updates the list of regions. The list is ordered from the bottom of
 -- the screen up. Reordering it will change the order in which regions are
@@ -179,6 +207,9 @@ fromOutput :: Outputable v => v -> STM RegionContent
 fromOutput v = RegionContent <$> newTVar (toOutput v)
 
 -- | Makes a STM action be run to get the content of a region.
+--
+-- Any change to the values that action reads will result in an immediate
+-- refresh of the display.
 instance Regionable (STM T.Text) where
 	toRegionContent = pure . RegionContentSTM
 
@@ -200,7 +231,7 @@ setConsoleRegion h = atomically . setConsoleRegionSTM h
 setConsoleRegionSTM :: Regionable v => ConsoleRegionHandle -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
-	width <- readTVar consoleWidth
+	width <- consoleWidth
 	r' <- modifyRegion r width $ const $ toRegionContent v
 	writeTVar tv r'
 	case regionLayout r of
@@ -216,7 +247,7 @@ appendConsoleRegion h = atomically . appendConsoleRegionSTM h
 appendConsoleRegionSTM :: Outputable v => ConsoleRegionHandle -> v -> STM ()
 appendConsoleRegionSTM (ConsoleRegionHandle tv) v = do
 	r <- readTVar tv
-	width <- readTVar consoleWidth
+	width <- consoleWidth
 	r' <- modifyRegion r width $ \rc -> case rc of
 		RegionContent cv -> do
 			modifyTVar' cv (<> toOutput v)
@@ -233,21 +264,18 @@ modifyRegion :: Region -> Width -> (RegionContent -> STM RegionContent) -> STM R
 modifyRegion r width f = do
 	rc <- f (regionContent r)
 	t <- readRegionContent rc
-	return $ r
-		{ regionContent = rc
-		, regionLines = calcRegionLines t width
-		}
+	writeTVar (regionLines r) (calcRegionLines t width)
+	return $ r { regionContent = rc }
 
 readRegionContent :: RegionContent -> STM T.Text
 readRegionContent (RegionContent t) = readTVar t
 readRegionContent (RegionContentSTM a) = a
 
-resizeRegion :: Width -> ConsoleRegionHandle -> STM Region
+resizeRegion :: Width -> ConsoleRegionHandle -> STM ()
 resizeRegion width (ConsoleRegionHandle tv) = do
 	r <- readTVar tv
-	r' <- modifyRegion r width pure
-	writeTVar tv r'
-	return r'
+	t <- readRegionContent (regionContent r)
+	writeTVar (regionLines r) (calcRegionLines t width)
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
@@ -265,11 +293,12 @@ openConsoleRegion = atomically . openConsoleRegionSTM
 -- >	replicateM 3 (openConsoleRegionSTM Linear)
 openConsoleRegionSTM :: RegionLayout -> STM ConsoleRegionHandle
 openConsoleRegionSTM ly = do
-	width <- readTVar consoleWidth
+	width <- consoleWidth
 	rc <- newTVar mempty
+	ls <- newTVar $ calcRegionLines mempty width
 	let r = Region
 		{ regionContent = RegionContent rc
-		, regionLines = calcRegionLines mempty width
+		, regionLines = ls
 		, regionLayout = ly
 		, regionChildren = Nothing
 		}
@@ -330,7 +359,7 @@ addChild child parent@(ConsoleRegionHandle pv) = do
 refreshParent :: ConsoleRegionHandle -> STM ()
 refreshParent (ConsoleRegionHandle pv) = do
 	p <- readTVar pv
-	width <- readTVar consoleWidth
+	width <- consoleWidth
 	case regionChildren p of
 		Nothing -> return ()
 		Just l -> do
@@ -340,11 +369,9 @@ refreshParent (ConsoleRegionHandle pv) = do
 					=<< regionContent <$> readTVar cv
 			let !c = mconcat cs
 			rc <- newTVar c
-			let p' = p
-				{ regionContent = RegionContent rc
-				, regionLines = calcRegionLines c width
-				}
+			let p' = p { regionContent = RegionContent rc }
 			writeTVar pv p'
+			writeTVar (regionLines p) (calcRegionLines c width)
 
 -- | Handles all display for the other functions in this module.
 --
@@ -380,13 +407,8 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 
 trackConsoleWidth :: IO ()
 trackConsoleWidth = do
-	let getwidth = do
-		v <- Console.size
-		case v of
-			Nothing -> return ()
-			Just (Console.Window _height width) ->
-				atomically $ void $
-					swapTVar consoleWidth width
+	let getwidth = maybe noop (atomically . writeTVar consoleSize)
+		=<< Console.size
 	getwidth
 	installResizeHandler (Just getwidth)
 
@@ -400,15 +422,15 @@ type RegionSnapshot = ([ConsoleRegionHandle], [Region], [T.Text])
 
 displayThread :: Bool -> TSem -> IO ()
 displayThread isterm endsignal = do
-	origwidth <- atomically $ readTVar consoleWidth
+	origwidth <- atomically consoleWidth
 	go ([], [], []) origwidth
   where
-	go origsnapshot@(orighandles, origregions, origregioncontents) origwidth = do
+	go origsnapshot@(orighandles, origregions, origlines) origwidth = do
 		let waitwidthchange = do
-			w <- readTVar consoleWidth
+			w <- consoleWidth
 			if w == origwidth then retry else return w
 		change <- atomically $
-			(RegionChange <$> regionWaiter origsnapshot)
+			(RegionChange <$> regionWaiter origsnapshot origwidth)
 				`orElse`
 			(RegionChange <$> regionListWaiter origsnapshot)
 				`orElse`
@@ -418,51 +440,50 @@ displayThread isterm endsignal = do
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
 		case change of
-			RegionChange snapshot@(_, newregions, _) -> do
-				when isterm $
-					changedLines
-						(getlines origregions)
-						(getlines newregions)
+			RegionChange snapshot@(_, newregions, newlines) -> do
+				when isterm $ do
+					changedLines origlines newlines
 				go snapshot origwidth
 			BufferChange buffers -> do
-				inAreaAbove isterm (length $ getlines origregions) (getlines origregions) $
+				inAreaAbove isterm (length origlines) origlines $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
-				newregions <- atomically $
-					mapM (resizeRegion newwidth) orighandles
-				when isterm $
-					-- force redraw of all lines
-					inAreaAbove isterm (length $ getlines origregions) (getlines newregions) $
-						return ()
-				go (orighandles, newregions, origregioncontents) newwidth
+				atomically $ mapM (resizeRegion newwidth) orighandles
+				go (orighandles, origregions, origlines) newwidth
 			EndSignal () -> return ()
-	getlines = concatMap (reverse . regionLines)
+	getlines rs = atomically $ concat
+		<$> mapM (\r -> reverse <$> readTVar (regionLines r)) rs
 
 readRegions :: [ConsoleRegionHandle] -> STM [Region]
 readRegions = mapM (\(ConsoleRegionHandle h) -> readTVar h)
 
 -- Wait for any changes to the region list, eg adding or removing a handle.
 regionListWaiter :: RegionSnapshot -> STM RegionSnapshot
-regionListWaiter (orighandles, _origregions, origregioncontents) = do
+regionListWaiter (orighandles, _origregions, origlines) = do
 	handles <- readTMVar regionList
 	if handles == orighandles
 		then retry
 		else do
 			rs <- readRegions handles
-			return (handles, rs, origregioncontents)
+			return (handles, rs, origlines)
 
 -- Wait for any changes to any of the regions currently in the region list.
-regionWaiter :: RegionSnapshot -> STM RegionSnapshot
-regionWaiter (orighandles, origregions, origregioncontents) = do
+regionWaiter :: RegionSnapshot -> Width -> STM RegionSnapshot
+regionWaiter (orighandles, origregions, origlines) width = do
 	rs <- readRegions orighandles
-	rcs <- mapM (getr . regionContent) rs
-	when (rcs == origregioncontents)
+	(changed, rcs) <- unzip <$> mapM getr (zip rs (origlines ++ repeat T.empty))
+	unless (or changed)
 		retry
 	return (orighandles, rs, rcs)
   where
-	getr (RegionContent v) = readTVar v
-	getr (RegionContentSTM a) = a
+	getr (r, oc) = do
+		c <- readRegionContent (regionContent r)
+		if c /= oc
+			then do
+				writeTVar (regionLines r) (calcRegionLines c width)
+				return (True, c)
+			else return (False, c)
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time!
