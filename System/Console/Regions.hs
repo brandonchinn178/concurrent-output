@@ -94,8 +94,9 @@ module System.Console.Regions (
 	-- > import System.Console.Terminal.Size
 	-- > import qualified Data.Text as T
 	--
-	-- > openConsoleRegion $ \r -> setConsoleRegion r $ do
-	-- > 	sz <- consoleSize
+	-- > r <- openConsoleRegion Linear s
+	-- > setConsoleRegion r $ do
+	-- > 	sz <- readTVar consoleSize
 	-- > 	return $ T.pack $ intercalate " "
 	-- > 		[ "size:"
 	-- >		, show (width sz)
