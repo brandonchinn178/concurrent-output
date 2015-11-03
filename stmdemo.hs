@@ -42,7 +42,7 @@ clockRegion = do
 		threadDelay 1000000 -- 1 sec
 		atomically . (writeTVar tv) =<< getCurrentTime
 
-rightAlign :: ConsoleRegionHandle -> STM T.Text
+rightAlign :: ConsoleRegion -> STM T.Text
 rightAlign r = do
         t <- readRegionContent r
         w <- consoleWidth

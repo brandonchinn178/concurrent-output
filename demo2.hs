@@ -21,7 +21,7 @@ main = displayConsoleRegions $ mapConcurrently id
   where
 	withtitle n t s = t ++ take n s
 
-spinner :: Int -> Int -> String -> (ConsoleRegionHandle -> String -> IO ()) -> [s] -> (String -> [s] -> String) -> IO ()
+spinner :: Int -> Int -> String -> (ConsoleRegion -> String -> IO ()) -> [s] -> (String -> [s] -> String) -> IO ()
 spinner cycles delay title updater source f =
 	withConsoleRegion Linear $ \r -> do
 		setConsoleRegion r title'
