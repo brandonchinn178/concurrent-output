@@ -28,8 +28,8 @@ download n = withConsoleRegion Linear $ \r -> do
 		| c < 1 = finishConsoleRegion r
 			(basemsg ++ " done!\n  Took xxx seconds.")
 		| otherwise = do
-			threadDelay 1000000
 			appendConsoleRegion r " ... "
+			threadDelay 1000000
 			go (c-1) r
 
 ls :: IO ()
