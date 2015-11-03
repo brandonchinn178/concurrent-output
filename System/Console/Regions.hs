@@ -693,7 +693,7 @@ optimiseLineUpdate = go []
 combineSGR :: T.Text -> T.Text -> T.Text
 combineSGR a b = case combineSGRCodes (codes a) (codes b) of
 	Nothing -> a <> b
-	Just codes -> T.pack $ "\ESC[" ++ intercalate ";" (map show codes) ++ "m"
+	Just cs -> T.pack $ "\ESC[" ++ intercalate ";" (map show cs) ++ "m"
   where
 	codes = map (readMaybe . T.unpack) .
 		T.split (== ';') . T.drop 2 . T.init
