@@ -69,7 +69,7 @@ module System.Console.Regions (
 	openConsoleRegion,
 	closeConsoleRegion,
 	-- * Region display
-	Displayable(..),
+	ToRegionContent(..),
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
@@ -85,7 +85,7 @@ module System.Console.Regions (
 	appendConsoleRegionSTM,
 	-- * STM regions
 	--
-	-- | The `Displayable` instance for STM text can be used to
+	-- | The `ToRegionContent` instance for STM text can be used to
 	-- make regions that automatically update whenever there's
 	-- a change to any of the STM values that they use.
 	--
@@ -108,8 +108,8 @@ module System.Console.Regions (
 	RegionContent(..),
 	readRegionContent,
 	consoleSize,
-	Width,
 	consoleWidth,
+	consoleHeight,
 	regionList,
 ) where
 
@@ -155,6 +155,7 @@ import Utility.Exception
 data RegionLayout = Linear | InLine ConsoleRegion
 	deriving (Eq)
 
+-- | A handle allowing access to a region of the console.
 newtype ConsoleRegion = ConsoleRegion (TVar R)
 	deriving (Eq)
 
@@ -187,9 +188,13 @@ consoleSize = unsafePerformIO $ newTVarIO $
 
 type Width = Int
 
--- Get the width from the `consoleSize`
-consoleWidth :: STM Width
+-- | Get the width from the `consoleSize`
+consoleWidth :: STM Int
 consoleWidth = Console.width <$> readTVar consoleSize
+
+-- | Get the height from the `consoleSize`
+consoleHeight :: STM Int
+consoleHeight = Console.width <$> readTVar consoleSize
 
 -- | The RegionList TMVar is left empty when `displayConsoleRegions`
 -- is not running.
@@ -197,13 +202,13 @@ regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
 -- | Values that can be displayed in a region.
-class Displayable v where
+class ToRegionContent v where
 	toRegionContent :: v -> STM RegionContent
 
-instance Displayable String where
+instance ToRegionContent String where
 	toRegionContent = fromOutput
 
-instance Displayable T.Text where
+instance ToRegionContent T.Text where
 	toRegionContent = fromOutput
 
 fromOutput :: Outputable v => v -> STM RegionContent
@@ -213,7 +218,7 @@ fromOutput v = RegionContent <$> newTVar (toOutput v)
 --
 -- Any change to the values that action reads will result in an immediate
 -- refresh of the display.
-instance Displayable (STM T.Text) where
+instance ToRegionContent (STM T.Text) where
 	toRegionContent = pure . RegionContentSTM
 
 -- | Sets the value to display within a console region.
@@ -227,11 +232,11 @@ instance Displayable (STM T.Text) where
 -- 
 -- Other ANSI escape sequences, especially those doing cursor
 -- movement, will mess up the layouts of regions. Caveat emptor.
-setConsoleRegion :: Displayable v => ConsoleRegion -> v -> IO ()
+setConsoleRegion :: ToRegionContent v => ConsoleRegion -> v -> IO ()
 setConsoleRegion h = atomically . setConsoleRegionSTM h
 
 -- | STM version of `setConsoleRegion`
-setConsoleRegionSTM :: Displayable v => ConsoleRegion -> v -> STM ()
+setConsoleRegionSTM :: ToRegionContent v => ConsoleRegion -> v -> STM ()
 setConsoleRegionSTM (ConsoleRegion tv) v = do
 	r <- readTVar tv
 	width <- consoleWidth
@@ -301,7 +306,7 @@ openConsoleRegion ly = atomically $ openConsoleRegionSTM ly T.empty
 --
 -- > [r1, r2, r3] <- atomically $
 -- >	replicateM 3 (openConsoleRegionSTM Linear T.empty)
-openConsoleRegionSTM :: Displayable v => RegionLayout -> v -> STM ConsoleRegion
+openConsoleRegionSTM :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
 openConsoleRegionSTM ly v = do
 	h <- newConsoleRegionSTM ly T.empty
 	case ly of
@@ -317,7 +322,7 @@ openConsoleRegionSTM ly v = do
 	return h
 
 -- | Makes a new region, but does not add it to the display.
-newConsoleRegionSTM :: Displayable v => RegionLayout -> v -> STM ConsoleRegion
+newConsoleRegionSTM :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
 newConsoleRegionSTM ly v = do
 	width <- consoleWidth
 	rc <- newTVar mempty
