@@ -1,4 +1,5 @@
-{-# LANGUAGE BangPatterns, TupleSections, TypeSynonymInstances, FlexibleInstances #-}
+{-# LANGUAGE BangPatterns, TupleSections, TypeSynonymInstances #-}
+{-# LANGUAGE MultiParamTypeClasses, FlexibleInstances #-}
 
 -- | 
 -- Copyright: 2015 Joey Hess <id@joeyh.name>
@@ -61,31 +62,25 @@
 -- > Download 3 ... ...
 
 module System.Console.Regions (
-	-- * Initialization
-	displayConsoleRegions,
+	-- * Types
 	ConsoleRegion,
 	RegionLayout(..),
+	ToRegionContent(..),
+	LiftRegion(..),
+	-- * Initialization
+	displayConsoleRegions,
 	withConsoleRegion,
 	openConsoleRegion,
+	newConsoleRegion,
 	closeConsoleRegion,
-	-- * Region display
-	ToRegionContent(..),
+	-- * Region content and display
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
-	-- * STM interface
+	tuneDisplay,
+	-- * STM region contents
 	--
-	-- | These actions can be composed into a STM transaction; 
-	-- once the transaction completes the console will be updated
-	-- a single time to reflect all the changes made.
-	openConsoleRegionSTM,
-	newConsoleRegionSTM,
-	closeConsoleRegionSTM,
-	setConsoleRegionSTM,
-	appendConsoleRegionSTM,
-	-- * STM regions
-	--
-	-- | The `ToRegionContent` instance for STM text can be used to
+	-- | The `ToRegionContent` instance for `STM` `Text` can be used to
 	-- make regions that automatically update whenever there's
 	-- a change to any of the STM values that they use.
 	--
@@ -106,7 +101,6 @@ module System.Console.Regions (
 	-- > 		]
 	-- >
 	RegionContent(..),
-	readRegionContent,
 	consoleSize,
 	consoleWidth,
 	consoleHeight,
@@ -114,11 +108,11 @@ module System.Console.Regions (
 ) where
 
 import Data.Monoid
-import Data.Maybe
 import Data.String
 import Data.Char
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
+import Data.Text (Text)
 import Control.Monad
 import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -161,14 +155,15 @@ newtype ConsoleRegion = ConsoleRegion (TVar R)
 
 data R = R
 	{ regionContent :: RegionContent
-	, regionLines :: TVar [T.Text] -- ^ cache of regionContent
+	, regionRender :: (Text -> STM Text)
+	, regionLines :: TVar [Text] -- cache
 	, regionLayout :: RegionLayout
-	, regionChildren :: Maybe [ConsoleRegion]
+	, regionChildren :: TVar [ConsoleRegion]
 	}
 
 data RegionContent
-	= RegionContent (TVar T.Text) 
-	| RegionContentSTM (STM T.Text)
+	= RegionContent (TVar Text) 
+	| RegionContentSTM (STM Text)
 
 -- | All the regions that are currently displayed on the screen.
 --
@@ -201,6 +196,18 @@ consoleHeight = Console.width <$> readTVar consoleSize
 regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
 
+-- | Many actions in this module can be run in either the IO monad
+-- or the STM monad. Using STM allows making several changes to the
+-- displayed regions atomically, with the display updated a single time.
+class LiftRegion m where
+	liftRegion :: STM a -> m a
+
+instance LiftRegion STM where
+	liftRegion = id
+
+instance LiftRegion IO where
+	liftRegion = atomically
+
 -- | Values that can be displayed in a region.
 class ToRegionContent v where
 	toRegionContent :: v -> STM RegionContent
@@ -208,7 +215,7 @@ class ToRegionContent v where
 instance ToRegionContent String where
 	toRegionContent = fromOutput
 
-instance ToRegionContent T.Text where
+instance ToRegionContent Text where
 	toRegionContent = fromOutput
 
 fromOutput :: Outputable v => v -> STM RegionContent
@@ -218,10 +225,11 @@ fromOutput v = RegionContent <$> newTVar (toOutput v)
 --
 -- Any change to the values that action reads will result in an immediate
 -- refresh of the display.
-instance ToRegionContent (STM T.Text) where
+instance ToRegionContent (STM Text) where
 	toRegionContent = pure . RegionContentSTM
 
--- | Sets the value to display within a console region.
+-- | Sets the value to of a console region. This will cause the
+-- console to be updated to display the new value.
 --
 -- It's fine for the value to be longer than the terminal is wide,
 -- or to include newlines ('\n'). Regions expand to multiple lines as
@@ -232,118 +240,89 @@ instance ToRegionContent (STM T.Text) where
 -- 
 -- Other ANSI escape sequences, especially those doing cursor
 -- movement, will mess up the layouts of regions. Caveat emptor.
-setConsoleRegion :: ToRegionContent v => ConsoleRegion -> v -> IO ()
-setConsoleRegion h = atomically . setConsoleRegionSTM h
+setConsoleRegion :: (ToRegionContent v, LiftRegion m) => ConsoleRegion -> v -> m ()
+setConsoleRegion r v = liftRegion $
+	modifyRegion r $ const $ toRegionContent v
 
--- | STM version of `setConsoleRegion`
-setConsoleRegionSTM :: ToRegionContent v => ConsoleRegion -> v -> STM ()
-setConsoleRegionSTM (ConsoleRegion tv) v = do
-	r <- readTVar tv
-	width <- consoleWidth
-	r' <- modifyRegion r width $ const $ toRegionContent v
-	writeTVar tv r'
-	case regionLayout r of
-		Linear -> return ()
-		InLine p -> refreshParent p
-
--- | Appends the value to whatever was already on display within a console
--- region.
-appendConsoleRegion :: Outputable v => ConsoleRegion -> v -> IO ()
-appendConsoleRegion h = atomically . appendConsoleRegionSTM h
-
--- | STM version of `appendConsoleRegion`
-appendConsoleRegionSTM :: Outputable v => ConsoleRegion -> v -> STM ()
-appendConsoleRegionSTM (ConsoleRegion tv) v = do
-	r <- readTVar tv
-	width <- consoleWidth
-	r' <- modifyRegion r width $ \rc -> case rc of
+-- | Appends a value to the current value of a console region.
+--
+-- > appendConsoleRegion progress "." -- add another dot to progress display
+appendConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> v -> m ()
+appendConsoleRegion r v = liftRegion $
+	modifyRegion r $ \rc -> case rc of
 		RegionContent cv -> do
 			modifyTVar' cv (<> toOutput v)
 			return rc
 		RegionContentSTM a -> return $ RegionContentSTM $ do
 			t <- a
 			return (t <> toOutput v)
-	writeTVar tv r'
+
+modifyRegion :: ConsoleRegion -> (RegionContent -> STM RegionContent) -> STM ()
+modifyRegion (ConsoleRegion tv) f = do
+	r <- readTVar tv
+	rc <- f (regionContent r)
+	t <- readRegionContent rc
+	width <- consoleWidth
+	writeTVar (regionLines r) =<< calcRegionLines r t width
 	case regionLayout r of
 		Linear -> return ()
-		InLine p -> refreshParent p
+		InLine p -> refreshRegion p
+	let r' = r { regionContent = rc }
+	writeTVar tv r'
 
-modifyRegion :: R -> Width -> (RegionContent -> STM RegionContent) -> STM R
-modifyRegion r width f = do
-	rc <- f (regionContent r)
-	t <- readRegionContent' rc
-	writeTVar (regionLines r) (calcRegionLines t width)
-	return $ r { regionContent = rc }
+readRegionContent :: RegionContent -> STM Text
+readRegionContent (RegionContent t) = readTVar t
+readRegionContent (RegionContentSTM a) = a
 
--- | Reads the content of a region.
-readRegionContent :: ConsoleRegion -> STM T.Text
-readRegionContent (ConsoleRegion tv) =
-	readRegionContent' . regionContent =<< readTVar tv
-
-readRegionContent' :: RegionContent -> STM T.Text
-readRegionContent' (RegionContent t) = readTVar t
-readRegionContent' (RegionContentSTM a) = a
-
-resizeRegion :: Width -> ConsoleRegion -> STM (R, [T.Text])
+resizeRegion :: Width -> ConsoleRegion -> STM (R, [Text])
 resizeRegion width (ConsoleRegion tv) = do
 	r <- readTVar tv
-	t <- readRegionContent' (regionContent r)
-	let ls = calcRegionLines t width
+	t <- readRegionContent (regionContent r)
+	ls <- calcRegionLines r t width
 	writeTVar (regionLines r) ls
 	return (r, ls)
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
-withConsoleRegion :: (MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegion -> m a) -> m a
-withConsoleRegion l = bracketIO (openConsoleRegion l) closeConsoleRegion
+withConsoleRegion :: (LiftRegion m, MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegion -> m a) -> m a
+withConsoleRegion ly = bracketIO (openConsoleRegion ly) (closeConsoleRegion)
 
--- | Opens a new console region for output.
-openConsoleRegion :: RegionLayout -> IO ConsoleRegion
-openConsoleRegion ly = atomically $ openConsoleRegionSTM ly T.empty
-
--- | STM version of `openConsoleRegion`. Allows atomically opening multiple
--- regions at the same time, which guarantees they are adjacent.
---
--- > [r1, r2, r3] <- atomically $
--- >	replicateM 3 (openConsoleRegionSTM Linear T.empty)
-openConsoleRegionSTM :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
-openConsoleRegionSTM ly v = do
-	h <- newConsoleRegionSTM ly T.empty
+-- | Opens a new console region.
+openConsoleRegion :: LiftRegion m => RegionLayout -> m ConsoleRegion
+openConsoleRegion ly = liftRegion $ do
+	h <- newConsoleRegion ly T.empty
 	case ly of
 		Linear -> do
-			v <- tryTakeTMVar regionList
-			case v of
-				Just l -> do putTMVar regionList (h:l)
+			ml <- tryTakeTMVar regionList
+			case ml of
+				Just l -> putTMVar regionList (h:l)
 				-- displayConsoleRegions is not active, so
 				-- it's not put on any list, and won't display
 				Nothing -> return ()
 		InLine parent -> addChild h parent
-	setConsoleRegionSTM h v
 	return h
 
 -- | Makes a new region, but does not add it to the display.
-newConsoleRegionSTM :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
-newConsoleRegionSTM ly v = do
-	width <- consoleWidth
+newConsoleRegion :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
+newConsoleRegion ly v = do
 	rc <- newTVar mempty
-	ls <- newTVar $ calcRegionLines mempty width
+	rl <- newTVar mempty
+	rs <- newTVar mempty
 	let r = R
 		{ regionContent = RegionContent rc
-		, regionLines = ls
+		, regionRender = pure
+		, regionLines = rl
 		, regionLayout = ly
-		, regionChildren = Nothing
+		, regionChildren = rs
 		}
 	h <- ConsoleRegion <$> newTVar r
-	setConsoleRegionSTM h v
+	setConsoleRegion h v
 	return h
 
 -- | Closes a console region. Once closed, the region is removed from the
 -- display.
-closeConsoleRegion :: ConsoleRegion -> IO ()
-closeConsoleRegion = atomically . closeConsoleRegionSTM
-
-closeConsoleRegionSTM :: ConsoleRegion -> STM ()
-closeConsoleRegionSTM h@(ConsoleRegion tv) = do
+closeConsoleRegion :: LiftRegion m => ConsoleRegion -> m ()
+closeConsoleRegion h@(ConsoleRegion tv) = liftRegion $ do
 	v <- tryTakeTMVar regionList
 	case v of
 		Just l ->
@@ -357,42 +336,60 @@ closeConsoleRegionSTM h@(ConsoleRegion tv) = do
 
 -- | Closes the console region and displays the passed value in the
 -- scrolling area above the active console regions.
-finishConsoleRegion :: Outputable v => ConsoleRegion -> v -> IO ()
-finishConsoleRegion h = atomically . finishConsoleRegionSTM h
-
-finishConsoleRegionSTM :: Outputable v => ConsoleRegion -> v -> STM ()
-finishConsoleRegionSTM h v = do
-	closeConsoleRegionSTM h
+finishConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> v -> m ()
+finishConsoleRegion h v = liftRegion $ do
+	closeConsoleRegion h
 	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
 
-removeChild :: ConsoleRegion -> ConsoleRegion -> STM ()
-removeChild child parent@(ConsoleRegion pv) = do
-	modifyTVar' pv $ \p -> case regionChildren p of
-		Nothing -> p
-		Just l -> p { regionChildren = Just $ filter (/= child) l }
-	refreshParent parent
+-- | Changes what a console region displays, on an ongoing basis. The STM
+-- action is provided with the current value of the region, and returns
+-- the value to display.
+--
+-- For example, this will prevent a region from ever displaying more
+-- than 10 characters wide, and will make it display text reversed:
+-- 
+-- > tuneDisplay myregion $ pure . T.take 10
+-- > tuneDisplay myregion $ pure . T.reverse
+--
+-- Note that repeated calls to tuneDisplay are cumulative.
+tuneDisplay :: LiftRegion m => ConsoleRegion -> (Text -> STM Text) -> m ()
+tuneDisplay cr@(ConsoleRegion tv) renderer = liftRegion $ do
+	r <- readTVar tv
+	let rr = \t -> renderer =<< regionRender r t
+	let r' = r { regionRender = rr }
+	writeTVar tv r'
+	refreshRegion cr
+	
+refreshRegion :: ConsoleRegion -> STM ()
+refreshRegion (ConsoleRegion tv) = do
+	r <- readTVar tv
+	width <- consoleWidth
+	t <- readRegionContent (regionContent r)
+	writeTVar (regionLines r) =<< calcRegionLines r t width
+
+displayChildren :: ConsoleRegion -> STM ()
+displayChildren p@(ConsoleRegion tv) = tuneDisplay p $ \t -> do
+	children <- readTVar . regionChildren =<< readTVar tv
+	ct <- T.concat <$> mapM get children
+	return $ t <> ct
+  where
+	get (ConsoleRegion cv) = do
+		c <- readTVar cv
+		regionRender c =<< readRegionContent (regionContent c)
 
 addChild :: ConsoleRegion -> ConsoleRegion -> STM ()
 addChild child parent@(ConsoleRegion pv) = do
-	modifyTVar' pv $ \p -> p
-		{ regionChildren = Just $ child : filter (/= child) (fromMaybe [] (regionChildren p)) }
-	refreshParent parent
+	cv <- regionChildren <$> readTVar pv
+	children <- readTVar cv
+	let !children' = filter (/= child) children ++ [child]
+	writeTVar cv children'
+	when (null children) $
+		displayChildren parent
 
-refreshParent :: ConsoleRegion -> STM ()
-refreshParent (ConsoleRegion pv) = do
-	p <- readTVar pv
-	width <- consoleWidth
-	case regionChildren p of
-		Nothing -> return ()
-		Just l -> do
-			cs <- forM l $ \child -> do
-				refreshParent child
-				readRegionContent child
-			let !c = mconcat cs
-			rc <- newTVar c
-			let p' = p { regionContent = RegionContent rc }
-			writeTVar pv p'
-			writeTVar (regionLines p) (calcRegionLines c width)
+removeChild :: ConsoleRegion -> ConsoleRegion -> STM ()
+removeChild child _parent@(ConsoleRegion pv) = do
+	cv <- regionChildren <$> readTVar pv
+	modifyTVar' cv (filter (/= child))
 
 -- | Handles all display for the other functions in this module.
 --
@@ -439,7 +436,7 @@ data DisplayChange
 	| TerminalResize Width
 	| EndSignal ()
 
-type RegionSnapshot = ([ConsoleRegion], [R], [[T.Text]])
+type RegionSnapshot = ([ConsoleRegion], [R], [[Text]])
 
 displayThread :: Bool -> TSem -> IO ()
 displayThread isterm endsignal = do
@@ -513,14 +510,14 @@ regionWaiter (orighandles, _origregions, origlines) width = do
 		RegionContent _ -> reverse <$> readTVar (regionLines r)
 		RegionContentSTM a -> do
 			c <- a
-			let ls = reverse $ calcRegionLines c width
+			ls <- reverse <$> calcRegionLines r c width
 			when (ls /= ols) $
 				writeTVar (regionLines r) ls
 			return ls
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time!
-changedLines :: [T.Text] -> [T.Text] -> IO ()
+changedLines :: [Text] -> [Text] -> IO ()
 changedLines origlines newlines
 	| delta == 0 = do
 		-- The total number of lines is unchanged, so update
@@ -546,7 +543,7 @@ changedLines origlines newlines
   where
 	delta = length newlines - length origlines
 
-diffUpdate :: [T.Text] -> [T.Text] -> IO ()
+diffUpdate :: [Text] -> [Text] -> IO ()
 diffUpdate old new = updateLines (zip (zip new changed) old)
   where
 	changed = map (uncurry (/=)) (zip new old) ++ repeat True
@@ -560,7 +557,7 @@ changeOffsets (((new, changed), old):rs) n c
 -- Displays lines that are paired with True, and skips over the rest.
 -- Cursor is assumed to be just below the first line at the
 -- beginning, and is put back there at the end.
-updateLines :: [((T.Text, Bool), T.Text)] -> IO ()
+updateLines :: [((Text, Bool), Text)] -> IO ()
 updateLines l
 	| null l' = noop
 	| otherwise = do
@@ -577,7 +574,7 @@ updateLines l
 -- Move cursor up before the lines, performs some output there,
 -- which will scroll down and overwrite the lines, so 
 -- redraws all the lines below.
-inAreaAbove :: Bool -> Int -> [T.Text] -> IO () -> IO ()
+inAreaAbove :: Bool -> Int -> [Text] -> IO () -> IO ()
 inAreaAbove isterm numlines ls outputter = do
 	when isterm $ do
 		unless (numlines < 1) $
@@ -589,7 +586,7 @@ inAreaAbove isterm numlines ls outputter = do
 		displayLines (reverse ls)
 	hFlush stdout
 
-displayLines :: [T.Text] -> IO ()
+displayLines :: [Text] -> IO ()
 displayLines = mapM_ $ \l -> do
 	T.hPutStr stdout l
 	putChar '\n'
@@ -598,6 +595,11 @@ installResizeHandler :: Maybe (IO ()) -> IO ()
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
 
+calcRegionLines :: R -> Text -> Width -> STM [Text]
+calcRegionLines r content width = do
+	t <- regionRender r content
+	return $ calcLines t width
+
 -- | Splits a Text into the lines it would display using when output onto
 -- a console with a given width, starting from the first column.
 --
@@ -605,34 +607,34 @@ installResizeHandler h = void $
 -- work despite the lines being split up, and the lines can be output
 -- indepedently. For example, "foooREDbar bazRESET" when split into lines
 -- becomes ["fooREDbarRESET", "RED bazRESET"]
-calcRegionLines :: T.Text -> Width -> [T.Text]
-calcRegionLines t width
+calcLines :: Text -> Width -> [Text]
+calcLines t width
 	| width < 1 || T.null t = [t] -- even an empty text is 1 line high
-	| otherwise = calcRegionLines' width [] [] 0 1 (T.length t) t
+	| otherwise = calcLines' width [] [] 0 1 (T.length t) t
 
-calcRegionLines' :: Int -> [T.Text] -> [T.Text] -> Int -> Int -> Int -> T.Text -> [T.Text]
-calcRegionLines' width collectedlines collectedSGR i displaysize len t
+calcLines' :: Int -> [Text] -> [Text] -> Int -> Int -> Int -> Text -> [Text]
+calcLines' width collectedlines collectedSGR i displaysize len t
 	| i >= len = if i > 0
 		then reverse (finishline t)
 		else reverse collectedlines
-	| t1 == '\n' = calcRegionLines' width (finishline $ T.init currline)
+	| t1 == '\n' = calcLines' width (finishline $ T.init currline)
 		[] 0 1 (T.length rest) (contSGR rest)
 	-- ANSI escape sequences do not take up space on screen.
 	| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
 		'[' -> skipansi endCSI True
 		']' -> skipansi endOSC False
-		_ -> calcRegionLines' width collectedlines collectedSGR (i+1) displaysize len t
+		_ -> calcLines' width collectedlines collectedSGR (i+1) displaysize len t
 	-- Control characters do not take up space on screen.
-	| isControl t1 = calcRegionLines' width collectedlines collectedSGR (i+1) displaysize len t
-	| displaysize >= width = calcRegionLines' width (finishline currline)
+	| isControl t1 = calcLines' width collectedlines collectedSGR (i+1) displaysize len t
+	| displaysize >= width = calcLines' width (finishline currline)
 		[] 0 1 (T.length rest) (contSGR rest)
-	| otherwise = calcRegionLines' width collectedlines collectedSGR (i+1) (displaysize+1) len t
+	| otherwise = calcLines' width collectedlines collectedSGR (i+1) (displaysize+1) len t
   where
 	t1 = T.index t i
 	(currline, rest) = T.splitAt (i+1) t
 
 	skipansi toend isCSI = case T.findIndex toend (T.drop (i+2) t) of
-		Just csiend -> calcRegionLines' width collectedlines 
+		Just csiend -> calcLines' width collectedlines 
 			(addSGR (csiend+2)) (i+2+csiend) (displaysize-1) len t
 		Nothing -> reverse (finishline t)
 	  where
@@ -652,7 +654,7 @@ calcRegionLines' width collectedlines collectedSGR i displaysize len t
 	-- Continue any open SGR codes from previous line
 	contSGR l = mconcat (reverse collectedSGR) <> l
 
-resetSGR :: T.Text
+resetSGR :: Text
 resetSGR = T.pack (setSGRCode [Reset])
 
 endCSI :: Char -> Bool
@@ -690,7 +692,7 @@ endSGR = 'm'
 --
 -- Also note above that the sequence has to clear the rest of the line,
 -- since the new line is shorter than the old.
-calcLineUpdate :: T.Text -> T.Text -> [LineUpdate]
+calcLineUpdate :: Text -> Text -> [LineUpdate]
 calcLineUpdate old new = 
 	reverse $ go
 		(advanceLine old [] [])
@@ -717,7 +719,7 @@ type Invis = [LineUpdate]
 --
 -- resetSGR is handled specially; it causes all SGRs to be removed from
 -- invis, It's still prepended to past.
-advanceLine :: T.Text -> Past -> Invis -> (Maybe Char, T.Text, Past, Invis)
+advanceLine :: Text -> Past -> Invis -> (Maybe Char, Text, Past, Invis)
 advanceLine t past invis
 	| T.null t = (Nothing, T.empty, past, invis)
 	| otherwise = case T.head t of
@@ -741,14 +743,14 @@ advanceLine t past invis
 		| sgrt == resetSGR = filter (not . isSGR) l
 	addsgr s l = s:l
 
-data LineUpdate = Display T.Text | Skip [Char] | SGR T.Text | ClearToEnd
+data LineUpdate = Display Text | Skip [Char] | SGR Text | ClearToEnd
 	deriving (Eq, Show)
 
 isSGR :: LineUpdate -> Bool
 isSGR (SGR _) = True
 isSGR _ = False
 
-genLineUpdate :: [LineUpdate] -> T.Text
+genLineUpdate :: [LineUpdate] -> Text
 genLineUpdate l = T.concat $ map tot (optimiseLineUpdate l)
   where
 	tot (Display t) = t
@@ -778,7 +780,7 @@ optimiseLineUpdate = go []
 	tryharder c l = go [] (reverse c ++ l)
 
 -- Parse and combine 2 ANSI SGR sequences into one.
-combineSGR :: T.Text -> T.Text -> T.Text
+combineSGR :: Text -> Text -> Text
 combineSGR a b = case combineSGRCodes (codes a) (codes b) of
 	Nothing -> a <> b
 	Just cs -> T.pack $ "\ESC[" ++ intercalate ";" (map show cs) ++ "m"

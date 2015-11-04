@@ -13,6 +13,7 @@ main :: IO ()
 main = void $ displayConsoleRegions $ mapConcurrently id
 	[ infoRegion
 	, clockRegion
+	, growingDots
 	]
 
 infoRegion :: IO ()
@@ -36,14 +37,21 @@ timeDisplay tv = T.pack . show <$> readTVar tv
 clockRegion :: IO ()
 clockRegion = do
 	tv <- atomically . newTVar =<< getCurrentTime
-	void $ atomically $ openConsoleRegionSTM Linear . rightAlign
-		=<< newConsoleRegionSTM Linear (timeDisplay tv)
+	void $ atomically $ do
+		r <- openConsoleRegion Linear
+		setConsoleRegion r (timeDisplay tv)
+		rightAlign r
 	forever $ do
 		threadDelay 1000000 -- 1 sec
 		atomically . (writeTVar tv) =<< getCurrentTime
 
-rightAlign :: ConsoleRegion -> STM T.Text
-rightAlign r = do
-        t <- readRegionContent r
+rightAlign :: ConsoleRegion -> STM ()
+rightAlign r = tuneDisplay r $ \t -> do
         w <- consoleWidth
         return (T.replicate (w - T.length t) (T.singleton ' ') <> t)
+
+growingDots = withConsoleRegion Linear $ \r -> do
+	atomically $ rightAlign r
+	forever $ do
+		appendConsoleRegion r "."
+		threadDelay (100000)

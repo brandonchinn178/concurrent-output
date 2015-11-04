@@ -17,7 +17,7 @@ message n = do
 	threadDelay 500000
 	outputConcurrent ("Updated blah blah #" ++ show n ++ "\n")
 
-downline cs = withConsoleRegion Linear $ \r -> 
+downline cs = withConsoleRegion Linear $ \r ->
 	mapConcurrently (\a -> a r) (reverse cs)
 
 dl c parent = withConsoleRegion (InLine parent) (go 0)
@@ -34,7 +34,7 @@ dl c parent = withConsoleRegion (InLine parent) (go 0)
 growingdots parent = withConsoleRegion (InLine parent) (go 0)
   where
 	go n r
-		| n <= 250 = do
+		| n <= 300 = do
 			setConsoleRegion r ("[" ++ setSGRCode [SetColor Foreground Vivid Blue] ++ replicate n '.' ++ setSGRCode [Reset] ++ "] ")
 			threadDelay (100000)
 			go (n+1) r

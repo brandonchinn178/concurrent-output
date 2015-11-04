@@ -1,6 +1,6 @@
 concurrent-output (1.4.0) UNRELEASED; urgency=medium
 
-  * ConsoleRegionHandle renamed to ConsoleRegion
+  * Renamed many of the functions and types.
 
  -- Joey Hess <id@joeyh.name>  Tue, 03 Nov 2015 19:24:59 -0400
 
