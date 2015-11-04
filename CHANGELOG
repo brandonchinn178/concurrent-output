@@ -1,9 +1,9 @@
-concurrent-output (1.5.0) UNRELEASED; urgency=medium
+concurrent-output (1.5.0) unstable; urgency=medium
 
   * Added errorConcurrent.
   * Added getRegionContent.
 
- -- Joey Hess <id@joeyh.name>  Wed, 04 Nov 2015 12:46:52 -0400
+ -- Joey Hess <id@joeyh.name>  Wed, 04 Nov 2015 17:20:44 -0400
 
 concurrent-output (1.4.0) unstable; urgency=medium
 
