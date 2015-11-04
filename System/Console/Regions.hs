@@ -228,7 +228,7 @@ fromOutput v = RegionContent <$> newTVar (toOutput v)
 instance ToRegionContent (STM Text) where
 	toRegionContent = pure . RegionContentSTM
 
--- | Sets the value to of a console region. This will cause the
+-- | Sets the value of a console region. This will cause the
 -- console to be updated to display the new value.
 --
 -- It's fine for the value to be longer than the terminal is wide,
