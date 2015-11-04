@@ -370,10 +370,10 @@ refreshRegion (ConsoleRegion tv) = do
 displayChildren :: ConsoleRegion -> STM ()
 displayChildren p@(ConsoleRegion tv) = tuneDisplay p $ \t -> do
 	children <- readTVar . regionChildren =<< readTVar tv
-	ct <- T.concat <$> mapM get children
+	ct <- T.concat <$> mapM getc children
 	return $ t <> ct
   where
-	get (ConsoleRegion cv) = do
+	getc (ConsoleRegion cv) = do
 		c <- readTVar cv
 		regionRender c =<< readRegionContent (regionContent c)
 
