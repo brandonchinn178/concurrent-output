@@ -472,15 +472,7 @@ displayThread isterm endsignal = do
 					atomically (mapM (resizeRegion newwidth) orighandles)
 				let newlines = map reverse lls
 				when isterm $ do
-					-- A resize can leave the cursor
-					-- in a fairly undefined location,
-					-- if it occurred while a screen
-					-- draw was in progress. Move the
-					-- cursor to top of screen, clear
-					-- entire screen, and redisplay.
-					setCursorPosition 0 0
-					inAreaAbove isterm 0 (concat newlines) $
-						return ()
+					resizeRecovery newlines
 				go (orighandles, newregions, newlines) newwidth
 			EndSignal () -> return ()
 
@@ -571,6 +563,19 @@ updateLines l
 		hFlush stdout
   where
 	l' = changeOffsets l 1 []
+
+-- Recover from a resize by redrawing all region lines.
+--
+-- The resize can change the position of the cursor, which would garble
+-- the display going forward. To fix, the cursor is moved to the top of
+-- the screen, which is cleared, and all regions are redrawn from there.
+resizeRecovery :: [[Text]] -> IO ()
+resizeRecovery newlines = do
+	setCursorPosition 0 0
+	inAreaAbove True 0 (concat newlines) $
+		return ()
+  where
+	wrappedregion l = length l > 1
 
 -- Move cursor up before the lines, performs some output there,
 -- which will scroll down and overwrite the lines, so 
