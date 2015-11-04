@@ -1,3 +1,9 @@
+concurrent-output (1.4.1) UNRELEASED; urgency=medium
+
+  * Added errorConcurrent.
+
+ -- Joey Hess <id@joeyh.name>  Wed, 04 Nov 2015 12:46:52 -0400
+
 concurrent-output (1.4.0) unstable; urgency=medium
 
   * Renamed many of the functions and types.

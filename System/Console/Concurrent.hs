@@ -19,6 +19,7 @@ module System.Console.Concurrent (
 	withConcurrentOutput,
 	Outputable(..),
 	outputConcurrent,
+	errorConcurrent,
 	ConcurrentProcessHandle,
 	createProcessConcurrent,
 	waitForProcessConcurrent,

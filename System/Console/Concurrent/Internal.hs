@@ -149,19 +149,29 @@ instance Outputable String where
 -- not block. It buffers the value, so it will be displayed once the other
 -- writer is done.
 outputConcurrent :: Outputable v => v -> IO ()
-outputConcurrent v = bracket setup cleanup go
+outputConcurrent = outputConcurrent' StdOut
+
+-- | Like `outputConcurrent`, but displays to stderr.
+--
+-- (Does not throw an exception.)
+errorConcurrent :: Outputable v => v -> IO ()
+errorConcurrent = outputConcurrent' StdErr
+
+outputConcurrent' :: Outputable v => StdHandle -> v -> IO ()
+outputConcurrent' stdh v = bracket setup cleanup go
   where
 	setup = tryTakeOutputLock
 	cleanup False = return ()
 	cleanup True = dropOutputLock
 	go True = do
-		T.hPutStr stdout (toOutput v)
-		hFlush stdout
+		T.hPutStr h (toOutput v)
+		hFlush h
 	go False = do
-		let bv = outputBuffer globalOutputHandle
 		oldbuf <- atomically $ takeTMVar bv
 		newbuf <- addOutputBuffer (Output (toOutput v)) oldbuf
 		atomically $ putTMVar bv newbuf
+	h = toHandle stdh
+	bv = bufferFor stdh
 
 newtype ConcurrentProcessHandle = ConcurrentProcessHandle P.ProcessHandle
 
