@@ -341,9 +341,10 @@ finishConsoleRegion h v = liftRegion $ do
 	closeConsoleRegion h
 	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
 
--- | Changes what a console region displays, on an ongoing basis. The STM
--- action is provided with the current value of the region, and returns
--- the value to display.
+-- | Changes how a console region displays.
+--
+-- Each time the region's value changes, the STM action is provided
+-- with the current value of the region, and returns the value to display.
 --
 -- For example, this will prevent a region from ever displaying more
 -- than 10 characters wide, and will make it display text reversed:
