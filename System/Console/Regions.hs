@@ -77,6 +77,7 @@ module System.Console.Regions (
 	setConsoleRegion,
 	appendConsoleRegion,
 	finishConsoleRegion,
+	getConsoleRegion,
 	tuneDisplay,
 	-- * STM region contents
 	--
@@ -337,13 +338,15 @@ closeConsoleRegion h@(ConsoleRegion tv) = liftRegion $ do
 -- | Closes the console region, and displays the passed value in the
 -- scrolling area above the active console regions. When Nothing is passed,
 -- displays the current value of the console region.
-finishConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> Maybe v -> m ()
-finishConsoleRegion h@(ConsoleRegion tv) v = liftRegion $ do
-	o <- maybe currentcontent (pure . toOutput) v
+finishConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> v -> m ()
+finishConsoleRegion h v = liftRegion $ do
 	closeConsoleRegion h
-	bufferOutputSTM StdOut (o <> fromString "\n")
-  where
-	currentcontent = readRegionContent . regionContent =<< readTVar tv
+	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
+
+-- | Gets the current content of a console region.
+getConsoleRegion :: LiftRegion m => ConsoleRegion -> m Text
+getConsoleRegion (ConsoleRegion tv) = liftRegion $
+	readRegionContent . regionContent =<< readTVar tv
 
 -- | Changes how a console region displays.
 --
