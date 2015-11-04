@@ -1,6 +1,8 @@
-concurrent-output (1.4.1) UNRELEASED; urgency=medium
+concurrent-output (1.5.0) UNRELEASED; urgency=medium
 
   * Added errorConcurrent.
+  * finishConsoleRegion can display the current region content in the
+    scrolling area, if desired. (API change)
 
  -- Joey Hess <id@joeyh.name>  Wed, 04 Nov 2015 12:46:52 -0400
 

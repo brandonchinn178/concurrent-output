@@ -334,12 +334,16 @@ closeConsoleRegion h@(ConsoleRegion tv) = liftRegion $ do
 		Linear -> return ()
 		InLine parent -> removeChild h parent
 
--- | Closes the console region and displays the passed value in the
--- scrolling area above the active console regions.
-finishConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> v -> m ()
-finishConsoleRegion h v = liftRegion $ do
+-- | Closes the console region, and displays the passed value in the
+-- scrolling area above the active console regions. When Nothing is passed,
+-- displays the current value of the console region.
+finishConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> Maybe v -> m ()
+finishConsoleRegion h@(ConsoleRegion tv) v = liftRegion $ do
+	o <- maybe currentcontent (pure . toOutput) v
 	closeConsoleRegion h
-	bufferOutputSTM StdOut (toOutput v <> fromString "\n")
+	bufferOutputSTM StdOut (o <> fromString "\n")
+  where
+	currentcontent = readRegionContent . regionContent =<< readTVar tv
 
 -- | Changes how a console region displays.
 --
