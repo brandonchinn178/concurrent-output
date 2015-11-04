@@ -10,13 +10,13 @@ import Control.Monad
 import Data.Monoid
 
 main :: IO ()
-main = void $ displayConsoleRegions $ mapConcurrently id
-	[ infoRegion
-	, clockRegion
-	, growingDots
-	]
+main = void $ displayConsoleRegions $ do
+	ir <- infoRegion
+	cr <- clockRegion
+	growingDots
+	mapM_ closeConsoleRegion [ir, cr]
 
-infoRegion :: IO ()
+infoRegion :: IO ConsoleRegion
 infoRegion = do
 	r <- openConsoleRegion Linear
 	setConsoleRegion r $ do
@@ -30,20 +30,22 @@ infoRegion = do
 			, "regions: "
 			, show (length regions)
  			]
+	return r
 
 timeDisplay :: TVar UTCTime -> STM T.Text
 timeDisplay tv = T.pack . show <$> readTVar tv
 
-clockRegion :: IO ()
+clockRegion :: IO ConsoleRegion
 clockRegion = do
 	tv <- atomically . newTVar =<< getCurrentTime
-	void $ atomically $ do
+	async $ forever $ do
+		threadDelay 1000000 -- 1 sec
+		atomically . (writeTVar tv) =<< getCurrentTime
+	atomically $ do
 		r <- openConsoleRegion Linear
 		setConsoleRegion r (timeDisplay tv)
 		rightAlign r
-	forever $ do
-		threadDelay 1000000 -- 1 sec
-		atomically . (writeTVar tv) =<< getCurrentTime
+		return r
 
 rightAlign :: ConsoleRegion -> STM ()
 rightAlign r = tuneDisplay r $ \t -> do
@@ -52,6 +54,7 @@ rightAlign r = tuneDisplay r $ \t -> do
 
 growingDots = withConsoleRegion Linear $ \r -> do
 	atomically $ rightAlign r
-	forever $ do
-		appendConsoleRegion r "."
+	width <- atomically consoleWidth
+	replicateM width $ do
+		appendConsoleRegion r "." 
 		threadDelay (100000)
