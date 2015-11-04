@@ -13,6 +13,7 @@ main :: IO ()
 main = void $ displayConsoleRegions $ do
 	ir <- infoRegion
 	cr <- clockRegion
+	rr <- rulerRegion
 	growingDots
 	mapM_ closeConsoleRegion [ir, cr]
 
@@ -58,3 +59,13 @@ growingDots = withConsoleRegion Linear $ \r -> do
 	replicateM width $ do
 		appendConsoleRegion r "." 
 		threadDelay (100000)
+
+rulerRegion :: IO ConsoleRegion
+rulerRegion = do
+	r <- openConsoleRegion Linear
+	setConsoleRegion r $ do
+		width <- consoleWidth
+		return $ T.pack $ take width nums
+	return r
+  where
+	nums = cycle $ concatMap show [0..9]
