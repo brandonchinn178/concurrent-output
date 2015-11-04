@@ -574,8 +574,6 @@ resizeRecovery newlines = do
 	setCursorPosition 0 0
 	inAreaAbove True 0 (concat newlines) $
 		return ()
-  where
-	wrappedregion l = length l > 1
 
 -- Move cursor up before the lines, performs some output there,
 -- which will scroll down and overwrite the lines, so 
