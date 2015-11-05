@@ -124,10 +124,12 @@ import System.Console.ANSI
 import qualified System.Console.Terminal.Size as Console
 import System.IO
 import System.IO.Unsafe (unsafePerformIO)
-import System.Posix.Signals
-import System.Posix.Signals.Exts
 import Text.Read
 import Data.List
+#ifndef mingw32_HOST_OS
+import System.Posix.Signals
+import System.Posix.Signals.Exts
+#endif
 
 import System.Console.Concurrent
 import Utility.Monad
@@ -175,8 +177,9 @@ data RegionContent
 regionList :: TMVar [ConsoleRegion]
 regionList = unsafePerformIO newEmptyTMVarIO
 
--- | On unix systems, this TVar is automatically updated when the
--- terminal is resized.
+-- | On Unix systems, this TVar is automatically updated when the
+-- terminal is resized. On Windows, it is only initialized on program start
+-- with the current terminal size.
 {-# NOINLINE consoleSize #-}
 consoleSize :: TVar (Console.Window Int)
 consoleSize = unsafePerformIO $ newTVarIO $ 
@@ -616,8 +619,12 @@ displayLines = mapM_ $ \l -> do
 	putChar '\n'
 
 installResizeHandler :: Maybe (IO ()) -> IO ()
+#ifndef mingw32_HOST_OS
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
+#else
+installResizeHandler _ = return ()
+#endif
 
 calcRegionLines :: R -> Text -> Width -> STM [Text]
 calcRegionLines r content width = do
