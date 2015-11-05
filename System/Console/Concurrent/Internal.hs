@@ -240,7 +240,6 @@ asyncProcessWaiter waitaction = do
 		l <- takeTMVar v
 		putTMVar v (filter (/= waiter) l)
 
-#ifndef mingw32_HOST_OS
 -- | Wrapper around `System.Process.createProcess` that prevents 
 -- multiple processes that are running concurrently from writing
 -- to stdout/stderr at the same time.
@@ -259,6 +258,7 @@ asyncProcessWaiter waitaction = do
 -- as the output lock becomes free.
 --
 -- Currently only available on Unix systems, not Windows.
+#ifndef mingw32_HOST_OS
 createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle) 
 createProcessConcurrent p
 	| willOutput (P.std_out p) || willOutput (P.std_err p) =

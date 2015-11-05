@@ -5,6 +5,8 @@
 -- The functions exported by this module are intended to be drop-in
 -- replacements for those from System.Process, when converting a whole
 -- program to use System.Console.Concurrent.
+--
+-- Not currently available on Windows.
 
 module System.Process.Concurrent where
 
@@ -19,6 +21,8 @@ import System.Exit
 -- You should use the waitForProcess in this module on the resulting
 -- ProcessHandle. Using System.Process.waitForProcess instead can have
 -- mildly unexpected results.
+--
+-- Not available on Windows.
 createProcess :: CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle)
 createProcess p = do
 	(i, o, e, ConcurrentProcessHandle h) <- createProcessConcurrent p
