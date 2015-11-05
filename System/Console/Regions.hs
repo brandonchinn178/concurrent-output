@@ -438,7 +438,7 @@ trackConsoleWidth = do
 	installResizeHandler (Just getwidth)
 
 data DisplayChange
-	= BufferChange [(StdHandle, OutputBuffer)]
+	= BufferChange (StdHandle, OutputBuffer)
 	| RegionChange RegionSnapshot
 	| TerminalResize Width
 	| EndSignal ()
@@ -473,7 +473,7 @@ displayThread isterm endsignal = do
 				when isterm $ do
 					changedLines (onscreen origlines) (onscreen newlines)
 				go snapshot origwidth
-			BufferChange buffers -> do
+			BufferChange (h, buf) -> do
 				-- Note that even when every available line
 				-- is dedicated to visible regions, the
 				-- buffer is still displayed. It would be
@@ -481,7 +481,7 @@ displayThread isterm endsignal = do
 				-- this makes it available in scroll back.
 				let origlines' = onscreen origlines
 				inAreaAbove isterm (length origlines') origlines' $
-					mapM_ (uncurry emitOutputBuffer) buffers
+					emitOutputBuffer h buf
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
 				(newregions, lls) <- unzip <$> 
@@ -600,6 +600,9 @@ inAreaAbove isterm numlines ls outputter = do
 		unless (numlines < 1) $
 			cursorUpLine $ numlines
 		clearFromCursorToScreenEnd
+	-- Flush stdout now, because the outputter may write to stderr, so
+	-- the cursor needs to be moved first.
+	hFlush stdout
 	outputter
 	when isterm $ do
 		setCursorColumn 0 -- just in case the output lacked a newline

@@ -483,19 +483,16 @@ bufferOutputSTM' h (OutputBuffer newbuf) = do
 --
 -- This will prevent it from being displayed in the usual way, so you'll
 -- need to use `emitOutputBuffer` to display it yourself.
-outputBufferWaiterSTM :: (OutputBuffer -> (OutputBuffer, OutputBuffer)) -> STM [(StdHandle, OutputBuffer)]
-outputBufferWaiterSTM selector = do
-	bs <- forM hs $ \h -> do
+outputBufferWaiterSTM :: (OutputBuffer -> (OutputBuffer, OutputBuffer)) -> STM (StdHandle, OutputBuffer)
+outputBufferWaiterSTM selector = waitgetbuf StdOut `orElse` waitgetbuf StdErr
+  where
+	waitgetbuf h = do
 		let bv = bufferFor h
 		(selected, rest) <- selector <$> takeTMVar bv
+		when (selected == OutputBuffer [])
+			retry
 		putTMVar bv rest
-		return selected
-	if all (== OutputBuffer []) bs
-		then retry
-		else do
-			return (zip hs bs)
-  where
-	hs = [StdOut, StdErr]
+		return (h, selected)
 
 waitAnyBuffer :: OutputBuffer -> (OutputBuffer, OutputBuffer)
 waitAnyBuffer b = (b, OutputBuffer [])

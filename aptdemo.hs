@@ -12,10 +12,15 @@ main = displayConsoleRegions $ do
 		, [dl "foo", dl "bar", dl "very large"]
 		]
 		`concurrently` mapM_ message [1..20]
+		`concurrently` mapM_ errormessage [2,6..20]
 
 message n = do
 	threadDelay 500000
 	outputConcurrent ("Updated blah blah #" ++ show n ++ "\n")
+
+errormessage n = do
+	threadDelay 2300000
+	outputConcurrent ("Failed to frob " ++ show n ++ "\n")
 
 downline cs = withConsoleRegion Linear $ \r ->
 	mapConcurrently (\a -> a r) (reverse cs)

@@ -4,6 +4,8 @@ concurrent-output (1.5.1) UNRELEASED; urgency=medium
   * Better efficiency when there are more regions than will fit on the
     screen.
   * Fixed consoleHeight (was returning width)
+  * Fix outputBufferWaiterSTM which never returned any buffered stderr,
+    and fix regional display of buffered error messages.
 
  -- Joey Hess <id@joeyh.name>  Thu, 05 Nov 2015 01:59:46 -0400
 
