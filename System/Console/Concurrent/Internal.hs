@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances, TupleSections #-}
+{-# LANGUAGE CPP #-}
 
 -- | 
 -- Copyright: 2015 Joey Hess <id@joeyh.name>
@@ -11,7 +12,9 @@
 module System.Console.Concurrent.Internal where
 
 import System.IO
+#ifndef mingw32_HOST_OS
 import System.Posix.IO
+#endif
 import System.Directory
 import System.Exit
 import Control.Monad
@@ -237,6 +240,7 @@ asyncProcessWaiter waitaction = do
 		l <- takeTMVar v
 		putTMVar v (filter (/= waiter) l)
 
+#ifndef mingw32_HOST_OS
 -- | Wrapper around `System.Process.createProcess` that prevents 
 -- multiple processes that are running concurrently from writing
 -- to stdout/stderr at the same time.
@@ -253,6 +257,8 @@ asyncProcessWaiter waitaction = do
 -- the process is instead run with its stdout and stderr
 -- redirected to a buffer. The buffered output will be displayed as soon
 -- as the output lock becomes free.
+--
+-- Currently only available on Unix systems, not Windows.
 createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle) 
 createProcessConcurrent p
 	| willOutput (P.std_out p) || willOutput (P.std_err p) =
@@ -265,6 +271,7 @@ createProcessConcurrent p
 		asyncProcessWaiter $
 			void $ tryIO $ P.waitForProcess h
 		return (toConcurrentProcessHandle r)
+#endif
 
 -- | Wrapper around `System.Process.createProcess` that makes sure a process
 -- is run in the foreground, with direct access to stdout and stderr.
@@ -284,6 +291,7 @@ fgProcess p = do
 		dropOutputLock
 	return (toConcurrentProcessHandle r)
 
+#ifndef mingw32_HOST_OS
 bgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
 bgProcess p = do
 	(toouth, fromouth) <- pipe
@@ -307,6 +315,7 @@ bgProcess p = do
 	rediroutput ss h
 		| willOutput ss = P.UseHandle h
 		| otherwise = ss
+#endif
 
 willOutput :: P.StdStream -> Bool
 willOutput P.Inherit = True

@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances #-}
+{-# LANGUAGE CPP #-}
 
 -- | 
 -- Copyright: 2015 Joey Hess <id@joeyh.name>
