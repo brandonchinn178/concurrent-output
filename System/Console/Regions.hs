@@ -189,7 +189,7 @@ consoleWidth = Console.width <$> readTVar consoleSize
 
 -- | Get the height from the `consoleSize`
 consoleHeight :: STM Int
-consoleHeight = Console.width <$> readTVar consoleSize
+consoleHeight = Console.height <$> readTVar consoleSize
 
 -- | The RegionList TMVar is left empty when `displayConsoleRegions`
 -- is not running.
@@ -454,7 +454,7 @@ displayThread isterm endsignal = do
 		let waitwidthchange = do
 			w <- consoleWidth
 			if w == origwidth then retry else return w
-		change <- atomically $
+		let waitanychange =
 			(RegionChange <$> regionWaiter origsnapshot origwidth)
 				`orElse`
 			(RegionChange <$> regionListWaiter origsnapshot)
@@ -464,13 +464,23 @@ displayThread isterm endsignal = do
 			(TerminalResize <$> waitwidthchange)
 				`orElse`
 			(EndSignal <$> waitTSem endsignal)
+		(change, height) <- atomically $ (,)
+			<$> waitanychange
+			<*> consoleHeight
+		let onscreen = take (height - 1) . concat
 		case change of
 			RegionChange snapshot@(_, _, newlines) -> do
 				when isterm $ do
-					changedLines (concat origlines) (concat newlines)
+					changedLines (onscreen origlines) (onscreen newlines)
 				go snapshot origwidth
 			BufferChange buffers -> do
-				inAreaAbove isterm (length $ concat origlines) (concat origlines) $
+				-- Note that even when every available line
+				-- is dedicated to visible regions, the
+				-- buffer is still displayed. It would be
+				-- more efficient to not display it, but
+				-- this makes it available in scroll back.
+				let origlines' = onscreen origlines
+				inAreaAbove isterm (length origlines') origlines' $
 					mapM_ (uncurry emitOutputBuffer) buffers
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
@@ -478,7 +488,7 @@ displayThread isterm endsignal = do
 					atomically (mapM (resizeRegion newwidth) orighandles)
 				let newlines = map reverse lls
 				when isterm $ do
-					resizeRecovery newlines
+					resizeRecovery (onscreen newlines)
 				go (orighandles, newregions, newlines) newwidth
 			EndSignal () -> return ()
 
@@ -575,10 +585,10 @@ updateLines l
 -- The resize can change the position of the cursor, which would garble
 -- the display going forward. To fix, the cursor is moved to the top of
 -- the screen, which is cleared, and all regions are redrawn from there.
-resizeRecovery :: [[Text]] -> IO ()
+resizeRecovery :: [Text] -> IO ()
 resizeRecovery newlines = do
 	setCursorPosition 0 0
-	inAreaAbove True 0 (concat newlines) $
+	inAreaAbove True 0 newlines $
 		return ()
 
 -- Move cursor up before the lines, performs some output there,
