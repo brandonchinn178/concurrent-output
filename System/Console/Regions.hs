@@ -303,8 +303,8 @@ openConsoleRegion ly = liftRegion $ do
 	return h
 
 -- | Makes a new region, but does not add it to the display.
-newConsoleRegion :: ToRegionContent v => RegionLayout -> v -> STM ConsoleRegion
-newConsoleRegion ly v = do
+newConsoleRegion :: (LiftRegion m) => ToRegionContent v => RegionLayout -> v -> m ConsoleRegion
+newConsoleRegion ly v = liftRegion $ do
 	rc <- newTVar mempty
 	rl <- newTVar mempty
 	rs <- newTVar mempty

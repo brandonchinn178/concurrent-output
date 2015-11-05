@@ -1,3 +1,9 @@
+concurrent-output (1.5.1) UNRELEASED; urgency=medium
+
+  * Generalized newConsoleRegion. 
+
+ -- Joey Hess <id@joeyh.name>  Thu, 05 Nov 2015 01:59:46 -0400
+
 concurrent-output (1.5.0) unstable; urgency=medium
 
   * Added errorConcurrent.
