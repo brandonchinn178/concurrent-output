@@ -1,5 +1,4 @@
-{-# LANGUAGE BangPatterns, TupleSections, TypeSynonymInstances #-}
-{-# LANGUAGE MultiParamTypeClasses, FlexibleInstances #-}
+{-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances #-}
 
 -- | 
 -- Copyright: 2015 Joey Hess <id@joeyh.name>
