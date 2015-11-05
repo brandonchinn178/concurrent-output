@@ -1,7 +1,6 @@
 import Control.Concurrent.Async
 import Control.Concurrent
 import System.Console.Regions
-import System.Console.Terminal.Size
 import qualified Data.Text as T
 import Control.Concurrent.STM
 import Control.Applicative
@@ -21,13 +20,14 @@ infoRegion :: IO ConsoleRegion
 infoRegion = do
 	r <- openConsoleRegion Linear
 	setConsoleRegion r $ do
-	 	sz <- readTVar consoleSize
+	 	w <- readTVar consoleWidth
+	 	h <- readTVar consoleHeight
 		regions <- readTMVar regionList
  		return $ T.pack $ unwords
  			[ "size:"
-			, show (width sz)
+			, show w
  			, "x"
-			, show (height sz)
+			, show h
 			, "regions: "
 			, show (length regions)
  			]

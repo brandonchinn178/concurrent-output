@@ -1,4 +1,4 @@
-concurrent-output (1.5.1) unstable; urgency=medium
+concurrent-output (1.6.0) unstable; urgency=medium
 
   * Generalized newConsoleRegion. 
   * Better efficiency when there are more regions than will fit on the
@@ -8,6 +8,8 @@ concurrent-output (1.5.1) unstable; urgency=medium
     and fix regional display of buffered error messages.
   * Ported to Windows, although createProcessConcurrent is omitted due to
     needing support for pipe(), and consoleSize is not updated by resize.
+  * Stopped exporting consoleSize; use consoleWidth and consoleHeight
+    instead.
 
  -- Joey Hess <id@joeyh.name>  Thu, 05 Nov 2015 15:35:16 -0400
 

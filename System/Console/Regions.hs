@@ -88,21 +88,20 @@ module System.Console.Regions (
 	-- For example, a region that displays the screen size,
 	-- and automatically refreshes it:
 	--
-	-- > import System.Console.Terminal.Size
 	-- > import qualified Data.Text as T
 	--
 	-- > r <- openConsoleRegion Linear s
 	-- > setConsoleRegion r $ do
-	-- > 	sz <- readTVar consoleSize
+	-- > 	w <- readTVar consoleWidth
+	-- > 	h <- readTVar consoleHeight
 	-- > 	return $ T.pack $ unwords
 	-- > 		[ "size:"
-	-- >		, show (width sz)
+	-- >		, show w
 	-- > 		, "x"
-	-- >		, show (height sz)
+	-- >		, show h
 	-- > 		]
 	-- >
 	RegionContent(..),
-	consoleSize,
 	consoleWidth,
 	consoleHeight,
 	regionList,
@@ -187,9 +186,20 @@ consoleSize = unsafePerformIO $ newTVarIO $
 
 type Width = Int
 
--- | Get the width from the `consoleSize`
+-- | Gets the width of the console.
+--
+-- On Unix, this is automatically updated when the terminal is resized.
+-- On Windows, it is only initialized on program start.
 consoleWidth :: STM Int
-consoleWidth = Console.width <$> readTVar consoleSize
+consoleWidth = munge . Console.width <$> readTVar consoleSize
+  where
+#ifndef mingw32_HOST_OS
+	munge = id
+#else
+	-- On Windows, writing to the right-most column caused some
+	-- problimatic wrap, so avoid it.
+	munge = pred
+#endif
 
 -- | Get the height from the `consoleSize`
 consoleHeight :: STM Int
@@ -576,8 +586,16 @@ updateLines l
 	| otherwise = do
 		forM_ l' $ \((newt, offset), oldt) -> do
 			cursorUpLine offset
-			T.hPutStr stdout $ 
+#ifndef mingw32_HOST_OS
+			T.hPutStr stdout $
 				genLineUpdate $ calcLineUpdate oldt newt
+#else
+			-- Windows does not support ansi characters
+			-- emitted in a string, so do a full line
+			-- redraw.
+			T.hPutStr stdout newt
+			clearFromCursorToLineEnd
+#endif
 		cursorDownLine (sum (map (snd . fst) l'))
 		setCursorColumn 0
 		hFlush stdout
