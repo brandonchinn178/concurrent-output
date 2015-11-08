@@ -560,7 +560,8 @@ changedLines origlines newlines
 		-- Some lines were removed. Move up that many lines,
 		-- clearing each line, and update any changed lines.
 		replicateM_ (abs delta) $ do
-			cursorUpLine 1
+			setCursorColumn 0
+			cursorUp 1
 			clearLine
 		diffUpdate (drop (abs delta) origlines) newlines
   where
@@ -585,7 +586,8 @@ updateLines l
 	| null l' = noop
 	| otherwise = do
 		forM_ l' $ \((newt, offset), oldt) -> do
-			cursorUpLine offset
+			setCursorColumn 0
+			cursorUp offset
 #ifndef mingw32_HOST_OS
 			T.hPutStr stdout $
 				genLineUpdate $ calcLineUpdate oldt newt
@@ -619,8 +621,9 @@ resizeRecovery newlines = do
 inAreaAbove :: Bool -> Int -> [Text] -> IO () -> IO ()
 inAreaAbove isterm numlines ls outputter = do
 	when isterm $ do
-		unless (numlines < 1) $
-			cursorUpLine $ numlines
+		unless (numlines < 1) $ do
+			setCursorColumn 0
+			cursorUp $ numlines
 		clearFromCursorToScreenEnd
 	-- Flush stdout now, because the outputter may write to stderr, so
 	-- the cursor needs to be moved first.
