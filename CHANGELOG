@@ -1,3 +1,10 @@
+concurrent-output (1.6.1) unstable; urgency=medium
+
+  * Avoid cursorUpLine, which is not as portable as cursorUp.
+    This fixes display on such systems as MS-DOS with ANSI.SYS, and OSX.
+
+ -- Joey Hess <id@joeyh.name>  Sun, 08 Nov 2015 17:56:43 -0400
+
 concurrent-output (1.6.0) unstable; urgency=medium
 
   * Generalized newConsoleRegion. 
