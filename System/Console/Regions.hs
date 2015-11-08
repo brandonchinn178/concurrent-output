@@ -598,7 +598,7 @@ updateLines l
 			T.hPutStr stdout newt
 			clearFromCursorToLineEnd
 #endif
-		cursorDownLine (sum (map (snd . fst) l'))
+		cursorDown (sum (map (snd . fst) l'))
 		setCursorColumn 0
 		hFlush stdout
   where
