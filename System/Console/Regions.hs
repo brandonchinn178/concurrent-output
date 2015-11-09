@@ -66,6 +66,7 @@ module System.Console.Regions (
 	ConsoleRegion,
 	RegionLayout(..),
 	ToRegionContent(..),
+	RegionContent(..),
 	LiftRegion(..),
 	-- * Initialization
 	displayConsoleRegions,
@@ -101,7 +102,6 @@ module System.Console.Regions (
 	-- >		, show h
 	-- > 		]
 	-- >
-	RegionContent(..),
 	consoleWidth,
 	consoleHeight,
 	regionList,
@@ -199,7 +199,7 @@ consoleWidth = munge . Console.width <$> readTVar consoleSize
 	munge = pred
 #endif
 
--- | Get the height from the `consoleSize`
+-- | Get the height of the console.
 consoleHeight :: STM Int
 consoleHeight = Console.height <$> readTVar consoleSize
 
@@ -222,7 +222,7 @@ instance LiftRegion IO where
 
 -- | Values that can be displayed in a region.
 class ToRegionContent v where
-	toRegionContent :: v -> STM RegionContent
+	toRegionContent :: v -> RegionContent
 
 instance ToRegionContent String where
 	toRegionContent = fromOutput
@@ -230,17 +230,15 @@ instance ToRegionContent String where
 instance ToRegionContent Text where
 	toRegionContent = fromOutput
 
-fromOutput :: Outputable v => v -> STM RegionContent
-fromOutput v = do
-	tv <- newTVar (toOutput v)
-	return $ RegionContent $ readTVar tv
+fromOutput :: Outputable v => v -> RegionContent
+fromOutput = RegionContent . pure . toOutput
 
 -- | Makes a STM action be run to get the content of a region.
 --
 -- Any change to the values that action reads will result in an immediate
 -- refresh of the display.
 instance ToRegionContent (STM Text) where
-	toRegionContent = pure . RegionContent
+	toRegionContent = RegionContent
 
 -- | Sets the value of a console region. This will cause the
 -- console to be updated to display the new value.
@@ -256,7 +254,7 @@ instance ToRegionContent (STM Text) where
 -- movement, will mess up the layouts of regions. Caveat emptor.
 setConsoleRegion :: (ToRegionContent v, LiftRegion m) => ConsoleRegion -> v -> m ()
 setConsoleRegion r v = liftRegion $
-	modifyRegion r $ const $ toRegionContent v
+	modifyRegion r $ const $ pure $ toRegionContent v
 
 -- | Appends a value to the current value of a console region.
 --
@@ -376,6 +374,9 @@ getConsoleRegion (ConsoleRegion tv) = liftRegion $
 -- > tuneDisplay myregion $ pure . T.reverse
 --
 -- Note that repeated calls to tuneDisplay are cumulative.
+--
+-- Normally, the STM action should avoid retrying, as that would
+-- block all display updates.
 tuneDisplay :: LiftRegion m => ConsoleRegion -> (Text -> STM Text) -> m ()
 tuneDisplay cr@(ConsoleRegion tv) renderer = liftRegion $ do
 	r <- readTVar tv
@@ -392,7 +393,7 @@ refreshRegion (ConsoleRegion tv) = do
 	writeTVar (regionLines r) =<< calcRegionLines r t width
 
 addChild :: ConsoleRegion -> ConsoleRegion -> STM ()
-addChild child parent@(ConsoleRegion pv) = do
+addChild child _parent@(ConsoleRegion pv) = do
 	cv <- regionChildren <$> readTVar pv
 	children <- readTVar cv
 	let !children' = filter (/= child) children ++ [child]

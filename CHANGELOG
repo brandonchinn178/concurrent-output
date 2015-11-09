@@ -5,7 +5,7 @@ concurrent-output (1.7.0) UNRELEASED; urgency=medium
   * This simplification fixed a bug that had prevented sometimes displaying
     changes to InLine regions with STM actions for content. Now any changes
     to TVars etc accessed by such STM actions will be noticed when waiting
-    on the parent region changing.
+    on the parent region's content changing.
   * Fix bug that caused double display of children of regions in some
     circumstances.
 
