@@ -275,9 +275,6 @@ modifyRegion (ConsoleRegion tv) f = do
 	t <- readRegionContent rc
 	width <- consoleWidth
 	writeTVar (regionLines r) =<< calcRegionLines r t width
-	case regionLayout r of
-		Linear -> return ()
-		InLine p -> refreshRegion p
 	let r' = r { regionContent = rc }
 	writeTVar tv r'
 
@@ -325,8 +322,19 @@ newConsoleRegion ly v = liftRegion $ do
 		, regionChildren = rs
 		}
 	h <- ConsoleRegion <$> newTVar r
+	displayChildren h
 	setConsoleRegion h v
 	return h
+
+displayChildren :: ConsoleRegion -> STM ()
+displayChildren p@(ConsoleRegion tv) = tuneDisplay p $ \t -> do
+	children <- readTVar . regionChildren =<< readTVar tv
+	ct <- T.concat <$> mapM getc children
+	return $ t <> ct
+  where
+	getc (ConsoleRegion cv) = do
+		c <- readTVar cv
+		regionRender c =<< readRegionContent (regionContent c)
 
 -- | Closes a console region. Once closed, the region is removed from the
 -- display.
@@ -375,7 +383,7 @@ tuneDisplay cr@(ConsoleRegion tv) renderer = liftRegion $ do
 	let r' = r { regionRender = rr }
 	writeTVar tv r'
 	refreshRegion cr
-	
+
 refreshRegion :: ConsoleRegion -> STM ()
 refreshRegion (ConsoleRegion tv) = do
 	r <- readTVar tv
@@ -383,24 +391,12 @@ refreshRegion (ConsoleRegion tv) = do
 	t <- readRegionContent (regionContent r)
 	writeTVar (regionLines r) =<< calcRegionLines r t width
 
-displayChildren :: ConsoleRegion -> STM ()
-displayChildren p@(ConsoleRegion tv) = tuneDisplay p $ \t -> do
-	children <- readTVar . regionChildren =<< readTVar tv
-	ct <- T.concat <$> mapM getc children
-	return $ t <> ct
-  where
-	getc (ConsoleRegion cv) = do
-		c <- readTVar cv
-		regionRender c =<< readRegionContent (regionContent c)
-
 addChild :: ConsoleRegion -> ConsoleRegion -> STM ()
 addChild child parent@(ConsoleRegion pv) = do
 	cv <- regionChildren <$> readTVar pv
 	children <- readTVar cv
 	let !children' = filter (/= child) children ++ [child]
 	writeTVar cv children'
-	when (null children) $
-		displayChildren parent
 
 removeChild :: ConsoleRegion -> ConsoleRegion -> STM ()
 removeChild child _parent@(ConsoleRegion pv) = do
