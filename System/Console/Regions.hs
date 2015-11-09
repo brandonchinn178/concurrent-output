@@ -163,9 +163,7 @@ data R = R
 	, regionChildren :: TVar [ConsoleRegion]
 	}
 
-data RegionContent
-	= RegionContent (TVar Text) 
-	| RegionContentSTM (STM Text)
+newtype RegionContent = RegionContent (STM Text)
 
 -- | All the regions that are currently displayed on the screen.
 --
@@ -233,14 +231,16 @@ instance ToRegionContent Text where
 	toRegionContent = fromOutput
 
 fromOutput :: Outputable v => v -> STM RegionContent
-fromOutput v = RegionContent <$> newTVar (toOutput v)
+fromOutput v = do
+	tv <- newTVar (toOutput v)
+	return $ RegionContent $ readTVar tv
 
 -- | Makes a STM action be run to get the content of a region.
 --
 -- Any change to the values that action reads will result in an immediate
 -- refresh of the display.
 instance ToRegionContent (STM Text) where
-	toRegionContent = pure . RegionContentSTM
+	toRegionContent = pure . RegionContent
 
 -- | Sets the value of a console region. This will cause the
 -- console to be updated to display the new value.
@@ -263,11 +263,8 @@ setConsoleRegion r v = liftRegion $
 -- > appendConsoleRegion progress "." -- add another dot to progress display
 appendConsoleRegion :: (Outputable v, LiftRegion m) => ConsoleRegion -> v -> m ()
 appendConsoleRegion r v = liftRegion $
-	modifyRegion r $ \rc -> case rc of
-		RegionContent cv -> do
-			modifyTVar' cv (<> toOutput v)
-			return rc
-		RegionContentSTM a -> return $ RegionContentSTM $ do
+	modifyRegion r $ \(RegionContent a) ->
+		return $ RegionContent $ do
 			t <- a
 			return (t <> toOutput v)
 
@@ -285,8 +282,7 @@ modifyRegion (ConsoleRegion tv) f = do
 	writeTVar tv r'
 
 readRegionContent :: RegionContent -> STM Text
-readRegionContent (RegionContent t) = readTVar t
-readRegionContent (RegionContentSTM a) = a
+readRegionContent (RegionContent a) = a
 
 resizeRegion :: Width -> ConsoleRegion -> STM (R, [Text])
 resizeRegion width (ConsoleRegion tv) = do
@@ -319,11 +315,10 @@ openConsoleRegion ly = liftRegion $ do
 -- | Makes a new region, but does not add it to the display.
 newConsoleRegion :: (LiftRegion m) => ToRegionContent v => RegionLayout -> v -> m ConsoleRegion
 newConsoleRegion ly v = liftRegion $ do
-	rc <- newTVar mempty
 	rl <- newTVar mempty
 	rs <- newTVar mempty
 	let r = R
-		{ regionContent = RegionContent rc
+		{ regionContent = RegionContent $ return mempty
 		, regionRender = pure
 		, regionLines = rl
 		, regionLayout = ly
@@ -529,14 +524,12 @@ regionWaiter (orighandles, _origregions, origlines) width = do
 		retry
 	return (orighandles, rs, newlines)
   where
-	getr (r, ols) = case regionContent r of
-		RegionContent _ -> reverse <$> readTVar (regionLines r)
-		RegionContentSTM a -> do
-			c <- a
-			ls <- reverse <$> calcRegionLines r c width
-			when (ls /= ols) $
-				writeTVar (regionLines r) ls
-			return ls
+	getr (r, ols) = do
+		c <- readRegionContent (regionContent r)
+		ls <- reverse <$> calcRegionLines r c width
+		when (ls /= ols) $
+			writeTVar (regionLines r) ls
+		return ls
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time!

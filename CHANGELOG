@@ -1,3 +1,14 @@
+concurrent-output (1.7.0) UNRELEASED; urgency=medium
+
+  * Simplified the RegionContent type; a region's content is now internally
+    always an STM action.
+  * This simplification fixed a bug that had prevented sometimes displaying
+    changes to InLine regions with STM actions for content. Now any changes
+    to TVars etc accessed by such STM actions will be noticed when waiting
+    on the parent region changing.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 09 Nov 2015 15:40:08 -0400
+
 concurrent-output (1.6.1) unstable; urgency=medium
 
   * Avoid cursorUpLine, which is not as portable as cursorUp.
