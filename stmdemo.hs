@@ -20,8 +20,8 @@ infoRegion :: IO ConsoleRegion
 infoRegion = do
 	r <- openConsoleRegion Linear
 	setConsoleRegion r $ do
-	 	w <- readTVar consoleWidth
-	 	h <- readTVar consoleHeight
+	 	w <- consoleWidth
+	 	h <- consoleHeight
 		regions <- readTMVar regionList
  		return $ T.pack $ unwords
  			[ "size:"
