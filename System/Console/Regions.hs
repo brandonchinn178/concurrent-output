@@ -158,7 +158,6 @@ newtype ConsoleRegion = ConsoleRegion (TVar R)
 data R = R
 	{ regionContent :: RegionContent
 	, regionRender :: (Text -> STM Text)
-	, regionLines :: TVar [Text] -- cache
 	, regionLayout :: RegionLayout
 	, regionChildren :: TVar [ConsoleRegion]
 	}
@@ -272,20 +271,17 @@ modifyRegion (ConsoleRegion tv) f = do
 	rc <- f (regionContent r)
 	t <- readRegionContent rc
 	width <- consoleWidth
-	writeTVar (regionLines r) =<< calcRegionLines r t width
 	let r' = r { regionContent = rc }
 	writeTVar tv r'
 
 readRegionContent :: RegionContent -> STM Text
 readRegionContent (RegionContent a) = a
 
-resizeRegion :: Width -> ConsoleRegion -> STM (R, [Text])
+resizeRegion :: Width -> ConsoleRegion -> STM [Text]
 resizeRegion width (ConsoleRegion tv) = do
 	r <- readTVar tv
-	t <- readRegionContent (regionContent r)
-	ls <- calcRegionLines r t width
-	writeTVar (regionLines r) ls
-	return (r, ls)
+	ls <- calcRegionLines r width
+	return ls
 
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
@@ -310,14 +306,12 @@ openConsoleRegion ly = liftRegion $ do
 -- | Makes a new region, but does not add it to the display.
 newConsoleRegion :: (LiftRegion m) => ToRegionContent v => RegionLayout -> v -> m ConsoleRegion
 newConsoleRegion ly v = liftRegion $ do
-	rl <- newTVar mempty
-	rs <- newTVar mempty
+	cs <- newTVar mempty
 	let r = R
 		{ regionContent = RegionContent $ return mempty
 		, regionRender = pure
-		, regionLines = rl
 		, regionLayout = ly
-		, regionChildren = rs
+		, regionChildren = cs
 		}
 	h <- ConsoleRegion <$> newTVar r
 	displayChildren h
@@ -383,14 +377,6 @@ tuneDisplay cr@(ConsoleRegion tv) renderer = liftRegion $ do
 	let rr = \t -> renderer =<< regionRender r t
 	let r' = r { regionRender = rr }
 	writeTVar tv r'
-	refreshRegion cr
-
-refreshRegion :: ConsoleRegion -> STM ()
-refreshRegion (ConsoleRegion tv) = do
-	r <- readTVar tv
-	width <- consoleWidth
-	t <- readRegionContent (regionContent r)
-	writeTVar (regionLines r) =<< calcRegionLines r t width
 
 addChild :: ConsoleRegion -> ConsoleRegion -> STM ()
 addChild child _parent@(ConsoleRegion pv) = do
@@ -456,7 +442,7 @@ displayThread isterm endsignal = do
 	origwidth <- atomically consoleWidth
 	go ([], [], []) origwidth
   where
-	go origsnapshot@(orighandles, _origregions, origlines) origwidth = do
+	go origsnapshot@(orighandles, origregions, origlines) origwidth = do
 		let waitwidthchange = do
 			w <- consoleWidth
 			if w == origwidth then retry else return w
@@ -490,12 +476,10 @@ displayThread isterm endsignal = do
 					emitOutputBuffer h buf
 				go origsnapshot origwidth
 			TerminalResize newwidth -> do
-				(newregions, lls) <- unzip <$> 
-					atomically (mapM (resizeRegion newwidth) orighandles)
-				let newlines = map reverse lls
+				newlines <- atomically (mapM (resizeRegion newwidth) orighandles)
 				when isterm $ do
 					resizeRecovery (onscreen newlines)
-				go (orighandles, newregions, newlines) newwidth
+				go (orighandles, origregions, newlines) newwidth
 			EndSignal () -> return ()
 
 readRegions :: [ConsoleRegion] -> STM [R]
@@ -516,17 +500,12 @@ regionListWaiter (orighandles, _origregions, origlines) = do
 regionWaiter :: RegionSnapshot -> Width -> STM RegionSnapshot
 regionWaiter (orighandles, _origregions, origlines) width = do
 	rs <- readRegions orighandles
-	newlines <- mapM getr (zip rs (origlines ++ repeat [T.empty]))
+	newlines <- mapM getr rs
 	unless (newlines /= origlines)
 		retry
 	return (orighandles, rs, newlines)
   where
-	getr (r, ols) = do
-		c <- readRegionContent (regionContent r)
-		ls <- reverse <$> calcRegionLines r c width
-		when (ls /= ols) $
-			writeTVar (regionLines r) ls
-		return ls
+	getr r = calcRegionLines r width
 
 -- This is not an optimal screen update like curses can do, but it's
 -- pretty efficient, most of the time!
@@ -637,10 +616,10 @@ installResizeHandler h = void $
 installResizeHandler _ = return ()
 #endif
 
-calcRegionLines :: R -> Text -> Width -> STM [Text]
-calcRegionLines r content width = do
-	t <- regionRender r content
-	return $ calcLines t width
+calcRegionLines :: R -> Width -> STM [Text]
+calcRegionLines r width = do
+	t <- regionRender r =<< readRegionContent (regionContent r)
+	return $ reverse $ calcLines t width
 
 -- | Splits a Text into the lines it would display using when output onto
 -- a console with a given width, starting from the first column.
