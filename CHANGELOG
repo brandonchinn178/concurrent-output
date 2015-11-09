@@ -1,4 +1,4 @@
-concurrent-output (1.7.0) UNRELEASED; urgency=medium
+concurrent-output (1.7.0) unstable; urgency=medium
 
   * Simplified the RegionContent type; a region's content is now internally
     always an STM action.
@@ -9,7 +9,7 @@ concurrent-output (1.7.0) UNRELEASED; urgency=medium
   * Fix bug that caused double display of children of regions in some
     circumstances.
 
- -- Joey Hess <id@joeyh.name>  Mon, 09 Nov 2015 15:40:08 -0400
+ -- Joey Hess <id@joeyh.name>  Mon, 09 Nov 2015 16:13:19 -0400
 
 concurrent-output (1.6.1) unstable; urgency=medium
 
