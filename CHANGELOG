@@ -1,10 +1,10 @@
-concurrent-output (1.7.1) UNRELEASED; urgency=medium
+concurrent-output (1.7.1) unstable; urgency=medium
 
-  * Simpify code.
+  * Simplify code.
   * Improve package description.
   * Relax lower bounds of process, text, exceptions.
 
- -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2015 12:00:41 -0400
+ -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2015 12:06:11 -0400
 
 concurrent-output (1.7.0) unstable; urgency=medium
 
