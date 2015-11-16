@@ -1,3 +1,11 @@
+concurrent-output (1.7.1) UNRELEASED; urgency=medium
+
+  * Simpify code.
+  * Improve package description.
+  * Relax lower bounds of process, text, exceptions.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2015 12:00:41 -0400
+
 concurrent-output (1.7.0) unstable; urgency=medium
 
   * Simplified the RegionContent type; a region's content is now internally
