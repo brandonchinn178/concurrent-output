@@ -269,8 +269,6 @@ modifyRegion :: ConsoleRegion -> (RegionContent -> STM RegionContent) -> STM ()
 modifyRegion (ConsoleRegion tv) f = do
 	r <- readTVar tv
 	rc <- f (regionContent r)
-	t <- readRegionContent rc
-	width <- consoleWidth
 	let r' = r { regionContent = rc }
 	writeTVar tv r'
 
@@ -372,7 +370,7 @@ getConsoleRegion (ConsoleRegion tv) = liftRegion $
 -- Normally, the STM action should avoid retrying, as that would
 -- block all display updates.
 tuneDisplay :: LiftRegion m => ConsoleRegion -> (Text -> STM Text) -> m ()
-tuneDisplay cr@(ConsoleRegion tv) renderer = liftRegion $ do
+tuneDisplay (ConsoleRegion tv) renderer = liftRegion $ do
 	r <- readTVar tv
 	let rr = \t -> renderer =<< regionRender r t
 	let r' = r { regionRender = rr }
