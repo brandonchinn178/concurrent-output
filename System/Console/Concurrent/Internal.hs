@@ -121,8 +121,8 @@ withConcurrentOutput a = a `finally` go
 -- | Blocks until any processes started by `createProcessConcurrent` have
 -- finished, and any buffered output is displayed. 
 --
--- `withConcurrentOutput` calls this at the end; you can call it anytime
--- you want to flush output.
+-- `withConcurrentOutput` calls this at the end, so you do not normally
+-- need to use this.
 flushConcurrentOutput :: IO ()
 flushConcurrentOutput = atomically $ do
 	r <- takeTMVar v
