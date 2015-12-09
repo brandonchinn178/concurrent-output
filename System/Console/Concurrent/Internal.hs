@@ -110,7 +110,13 @@ dropOutputLock = withLock $ void . takeTMVar
 -- This is necessary to ensure that buffered concurrent output actually
 -- gets displayed before the program exits.
 withConcurrentOutput :: (MonadIO m, MonadMask m) => m a -> m a
-withConcurrentOutput a = a `finally` liftIO flushConcurrentOutput
+withConcurrentOutput a = a `finally` go
+  where
+	go = liftIO $ do
+		flushConcurrentOutput
+		-- Take output lock to wait for anything else that might be
+		-- currently generating output.
+		lockOutput $ return ()
 
 -- | Blocks until any processes started by `createProcessConcurrent` have
 -- finished, and any buffered output is displayed. 
@@ -118,17 +124,13 @@ withConcurrentOutput a = a `finally` liftIO flushConcurrentOutput
 -- `withConcurrentOutput` calls this at the end; you can call it anytime
 -- you want to flush output.
 flushConcurrentOutput :: IO ()
-flushConcurrentOutput = do
-	-- Wait for all outputThreads to finish.
-	let v = outputThreads globalOutputHandle
-	atomically $ do
-		r <- takeTMVar v
-		if r <= 0
-			then putTMVar v r
-			else retry
-	-- Take output lock to ensure that nothing else is currently
-	-- generating output, and flush any buffered output.
-	lockOutput $ return ()
+flushConcurrentOutput = atomically $ do
+	r <- takeTMVar v
+	if r <= 0
+		then putTMVar v r
+		else retry
+  where
+	v = outputThreads globalOutputHandle
 
 -- | Values that can be output.
 class Outputable v where
@@ -401,7 +403,7 @@ bufferWriter ts = do
 			( void $ mapConcurrently displaybuf ts
 			, noop -- buffers already moved to global
 			)
-	worker2 <- async $ void $ globalbuf activitysig
+	worker2 <- async $ void $ globalbuf activitysig worker1
 	void $ async $ do
 		void $ waitCatch worker1
 		void $ waitCatch worker2
@@ -418,7 +420,7 @@ bufferWriter ts = do
 		case change of
 			Right BufSig -> displaybuf v
 			Left AtEnd -> return ()
-	globalbuf activitysig = do
+	globalbuf activitysig worker1 = do
 		ok <- atomically $ do
 			-- signal we're going to handle it
 			-- (returns false if the displaybuf already did)
@@ -435,6 +437,9 @@ bufferWriter ts = do
 			atomically $
 				forM_ bs $ \(outh, b) -> 
 					bufferOutputSTM' outh b
+			-- worker1 might be blocked waiting for the output
+			-- lock, and we've already done its job, so cancel it
+			cancel worker1
 
 -- Adds a value to the OutputBuffer. When adding Output to a Handle,
 -- it's cheaper to combine it with any already buffered Output to that
