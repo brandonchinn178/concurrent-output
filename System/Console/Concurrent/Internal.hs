@@ -110,27 +110,24 @@ dropOutputLock = withLock $ void . takeTMVar
 -- This is necessary to ensure that buffered concurrent output actually
 -- gets displayed before the program exits.
 withConcurrentOutput :: (MonadIO m, MonadMask m) => m a -> m a
-withConcurrentOutput a = a `finally` go
-  where
-	go = liftIO $ do
-		flushConcurrentOutput
-		-- Take output lock to wait for anything else that might be
-		-- currently generating output.
-		lockOutput $ return ()
+withConcurrentOutput a = a `finally` liftIO flushConcurrentOutput
 
 -- | Blocks until any processes started by `createProcessConcurrent` have
--- finished, and any buffered output is displayed. 
+-- finished, and any buffered output is displayed. Also blocks while
+-- `lockOutput` is is use.
 --
 -- `withConcurrentOutput` calls this at the end, so you do not normally
 -- need to use this.
 flushConcurrentOutput :: IO ()
-flushConcurrentOutput = atomically $ do
-	r <- takeTMVar v
-	if r <= 0
-		then putTMVar v r
-		else retry
-  where
-	v = outputThreads globalOutputHandle
+flushConcurrentOutput = do
+	atomically $ do
+		r <- takeTMVar (outputThreads globalOutputHandle)
+		if r <= 0
+			then putTMVar (outputThreads globalOutputHandle) r
+			else retry
+	-- Take output lock to wait for anything else that might be
+	-- currently generating output.
+	lockOutput $ return ()
 
 -- | Values that can be output.
 class Outputable v where
