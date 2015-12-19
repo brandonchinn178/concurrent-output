@@ -114,7 +114,6 @@ import qualified Data.Text as T
 import qualified Data.Text.IO as T
 import Data.Text (Text)
 import Control.Monad
-import Control.Applicative
 import Control.Monad.IO.Class (liftIO, MonadIO)
 import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
@@ -129,6 +128,8 @@ import Data.List
 import System.Posix.Signals
 import System.Posix.Signals.Exts
 #endif
+import Control.Applicative
+import Prelude
 
 import System.Console.Concurrent
 import Utility.Monad
