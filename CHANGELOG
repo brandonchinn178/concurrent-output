@@ -1,8 +1,8 @@
-concurrent-output (1.7.3) UNRELEASED; urgency=medium
+concurrent-output (1.7.3) unstable; urgency=medium
 
   * Update async dep to allow 2.1.
 
- -- Joey Hess <id@joeyh.name>  Tue, 05 Jan 2016 14:04:04 -0400
+ -- Joey Hess <id@joeyh.name>  Tue, 05 Jan 2016 14:07:43 -0400
 
 concurrent-output (1.7.2) unstable; urgency=medium
 
