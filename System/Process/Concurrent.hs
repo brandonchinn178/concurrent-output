@@ -19,8 +19,6 @@ import System.Exit
 -- You should use the waitForProcess in this module on the resulting
 -- ProcessHandle. Using System.Process.waitForProcess instead can have
 -- mildly unexpected results.
---
--- Not available on Windows.
 createProcess :: CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle)
 createProcess p = do
 	(i, o, e, ConcurrentProcessHandle h) <- createProcessConcurrent p
