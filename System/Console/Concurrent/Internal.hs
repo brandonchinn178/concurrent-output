@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns, TypeSynonymInstances, FlexibleInstances, TupleSections #-}
-{-# LANGUAGE CPP #-}
 {-# OPTIONS_GHC -O2 #-}
 {- Building this module with -O0 causes streams not to fuse and too much
  - memory to be used. -}
@@ -15,9 +14,6 @@
 module System.Console.Concurrent.Internal where
 
 import System.IO
-#ifndef mingw32_HOST_OS
-import System.Posix.IO
-#endif
 import System.Directory
 import System.Exit
 import Control.Monad
@@ -261,7 +257,6 @@ asyncProcessWaiter waitaction = do
 -- as the output lock becomes free.
 --
 -- Currently only available on Unix systems, not Windows.
-#ifndef mingw32_HOST_OS
 createProcessConcurrent :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle) 
 createProcessConcurrent p
 	| willOutput (P.std_out p) || willOutput (P.std_err p) =
@@ -274,7 +269,6 @@ createProcessConcurrent p
 		asyncProcessWaiter $
 			void $ tryIO $ P.waitForProcess h
 		return (toConcurrentProcessHandle r)
-#endif
 
 -- | Wrapper around `System.Process.createProcess` that makes sure a process
 -- is run in the foreground, with direct access to stdout and stderr.
@@ -296,31 +290,33 @@ fgProcess p = do
 		dropOutputLock
 	return (toConcurrentProcessHandle r)
 
-#ifndef mingw32_HOST_OS
 bgProcess :: P.CreateProcess -> IO (Maybe Handle, Maybe Handle, Maybe Handle, ConcurrentProcessHandle)
 bgProcess p = do
-	(toouth, fromouth) <- pipe
-	(toerrh, fromerrh) <- pipe
 	let p' = p
-		{ P.std_out = rediroutput (P.std_out p) toouth
-		, P.std_err = rediroutput (P.std_err p) toerrh
+		{ P.std_out = rediroutput (P.std_out p)
+		, P.std_err = rediroutput (P.std_err p)
 		}
 	registerOutputThread
-	r@(_, _, _, h) <- P.createProcess p'
+	(stdin_h, stdout_h, stderr_h, h) <- P.createProcess p'
 		`onException` unregisterOutputThread
+	let r =
+		( stdin_h
+		, mungeret (P.std_out p) stdout_h
+		, mungeret (P.std_err p) stderr_h
+		, h
+		)
 	asyncProcessWaiter $ void $ tryIO $ P.waitForProcess h
-	outbuf <- setupOutputBuffer StdOut toouth (P.std_out p) fromouth
-	errbuf <- setupOutputBuffer StdErr toerrh (P.std_err p) fromerrh
+	outbuf <- setupOutputBuffer StdOut stdout_h
+	errbuf <- setupOutputBuffer StdErr stderr_h
 	void $ async $ bufferWriter [outbuf, errbuf]
 	return (toConcurrentProcessHandle r)
   where
-	pipe = do
-		(from, to) <- createPipe
-		(,) <$> fdToHandle to <*> fdToHandle from
-	rediroutput ss h
-		| willOutput ss = P.UseHandle h
+	rediroutput ss
+		| willOutput ss = P.CreatePipe
 		| otherwise = ss
-#endif
+	mungeret ss mh
+		| willOutput ss = Nothing
+		| otherwise = mh
 
 willOutput :: P.StdStream -> Bool
 willOutput P.Inherit = True
@@ -353,32 +349,31 @@ data AtEnd = AtEnd
 
 data BufSig = BufSig
 
-setupOutputBuffer :: StdHandle -> Handle -> P.StdStream -> Handle -> IO (StdHandle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)
-setupOutputBuffer h toh ss fromh = do
-	hClose toh
+setupOutputBuffer :: StdHandle -> Maybe Handle -> IO (StdHandle, MVar OutputBuffer, TMVar BufSig, TMVar AtEnd)
+setupOutputBuffer h fromh = do
 	buf <- newMVar (OutputBuffer [])
 	bufsig <- atomically newEmptyTMVar
 	bufend <- atomically newEmptyTMVar
-	void $ async $ outputDrainer ss fromh buf bufsig bufend
+	void $ async $ outputDrainer fromh buf bufsig bufend
 	return (h, buf, bufsig, bufend)
 
 -- Drain output from the handle, and buffer it.
-outputDrainer :: P.StdStream -> Handle -> MVar OutputBuffer -> TMVar BufSig -> TMVar AtEnd -> IO ()
-outputDrainer ss fromh buf bufsig bufend
-	| willOutput ss = go
-	| otherwise = atend
+outputDrainer :: Maybe Handle -> MVar OutputBuffer -> TMVar BufSig -> TMVar AtEnd -> IO ()
+outputDrainer mfromh buf bufsig bufend = case mfromh of
+	Nothing -> atend
+	Just fromh -> go fromh
   where
-	go = do
+	go fromh = do
 		t <- T.hGetChunk fromh
 		if T.null t
-			then atend
+			then do
+				atend
+				hClose fromh
 			else do
 				modifyMVar_ buf $ addOutputBuffer (Output t)
 				changed
-				go
-	atend = do
-		atomically $ putTMVar bufend AtEnd
-		hClose fromh
+				go fromh
+	atend = atomically $ putTMVar bufend AtEnd
 	changed = atomically $ do
 		void $ tryTakeTMVar bufsig
 		putTMVar bufsig BufSig

@@ -5,8 +5,6 @@
 -- The functions exported by this module are intended to be drop-in
 -- replacements for those from System.Process, when converting a whole
 -- program to use System.Console.Concurrent.
---
--- Not currently available on Windows.
 
 module System.Process.Concurrent where
 

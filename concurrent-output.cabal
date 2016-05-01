@@ -44,6 +44,7 @@ Library
     System.Console.Concurrent
     System.Console.Concurrent.Internal
     System.Console.Regions
+    System.Process.Concurrent
   Other-Modules:
     Utility.Monad
     Utility.Data
@@ -51,7 +52,6 @@ Library
 
   if (! os(Windows))
     Build-Depends: unix (>= 2.7.0 && < 2.8.0)
-    Exposed-Modules: System.Process.Concurrent
 
 source-repository head
   type: git
