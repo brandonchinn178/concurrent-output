@@ -1,3 +1,9 @@
+concurrent-output (1.7.6) unstable; urgency=medium
+
+  * Update transformers dep to allow 0.5.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 02 May 2016 08:01:20 -0400
+
 concurrent-output (1.7.5) unstable; urgency=medium
 
   * createProcessConcurrent and System.Process.Concurrent are
