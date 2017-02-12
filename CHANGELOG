@@ -1,3 +1,10 @@
+concurrent-output (1.7.9) unstable; urgency=medium
+
+  * Allow lazy text to be used as an Outputable value, and as
+    the content of a Region.
+
+ -- Joey Hess <id@joeyh.name>  Sun, 12 Feb 2017 18:13:47 -0400
+
 concurrent-output (1.7.8) unstable; urgency=medium
 
   * Update directory dep to allow 1.3.
