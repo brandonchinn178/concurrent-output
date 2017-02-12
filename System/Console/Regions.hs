@@ -114,6 +114,7 @@ import Data.Monoid
 import Data.String
 import Data.Char
 import qualified Data.Text as T
+import qualified Data.Text.Lazy as L
 import qualified Data.Text.IO as T
 import Data.Text (Text)
 import Control.Monad
@@ -231,6 +232,10 @@ instance ToRegionContent String where
 	toRegionContent = fromOutput
 
 instance ToRegionContent Text where
+	toRegionContent = fromOutput
+
+-- | Note that using a lazy Text in a region will buffer it all in memory.
+instance ToRegionContent L.Text where
 	toRegionContent = fromOutput
 
 fromOutput :: Outputable v => v -> RegionContent
