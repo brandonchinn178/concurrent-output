@@ -137,8 +137,10 @@ class Outputable v where
 instance Outputable T.Text where
 	toOutput = id
 
+-- | Note that using a lazy Text as an Outputable value 
+-- will buffer it all in memory.
 instance Outputable L.Text where
-  toOutput = toOutput . L.toStrict
+	toOutput = toOutput . L.toStrict
 
 instance Outputable String where
 	toOutput = toOutput . T.pack
