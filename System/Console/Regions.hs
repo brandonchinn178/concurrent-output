@@ -431,10 +431,10 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 
 trackConsoleWidth :: IO ()
 trackConsoleWidth = do
-	let getwidth = maybe noop (atomically . writeTVar consoleSize)
+	let getsz = maybe noop (atomically . writeTVar consoleSize)
 		=<< Console.size
-	getwidth
-	installResizeHandler (Just getwidth)
+	getsz
+	installResizeHandler (Just getsz)
 
 data DisplayChange
 	= BufferChange (StdHandle, OutputBuffer)
