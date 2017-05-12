@@ -108,8 +108,7 @@ module System.Console.Regions (
 	consoleWidth,
 	consoleHeight,
 	regionList,
-	displayUpdateNotifier,
-	DisplayChange(..),
+	waitDisplayChange,
 ) where
 
 import Data.Monoid
@@ -212,13 +211,6 @@ consoleHeight = Console.height <$> readTVar consoleSize
 -- | Check if `displayConsoleRegions` is running.
 regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
-
--- | This is a broadcast TChan, which gets a DisplayChange written to it
--- after the display has been updated. It can be used to wait for something
--- to be displayed.
-{-# NOINLINE displayUpdateNotifier #-}
-displayUpdateNotifier :: TChan DisplayChange
-displayUpdateNotifier = unsafePerformIO $ newBroadcastTChanIO
 
 -- | Many actions in this module can be run in either the IO monad
 -- or the STM monad. Using STM allows making several changes to the
@@ -450,19 +442,57 @@ data DisplayChange
 	| RegionListChange RegionSnapshot
 	| TerminalResize Width
 	| Shutdown
+	| DisplayChangeBarrier Barrier
 
 type BufferSnapshot = (StdHandle, OutputBuffer)
 type RegionSnapshot = ([ConsoleRegion], [R], [[Text]])
+type Barrier = Integer
+
+-- | This is a broadcast TChan, which gets a DisplayChange written to it
+-- after the display has been updated. It can be used to wait for something
+-- to be displayed.
+{-# NOINLINE displayUpdateNotifier #-}
+displayUpdateNotifier :: TChan DisplayChange
+displayUpdateNotifier = unsafePerformIO $ newBroadcastTChanIO
+
+{-# NOINLINE displayChangeBarrier #-}
+displayChangeBarrier :: TVar Barrier
+displayChangeBarrier = unsafePerformIO $ newTVarIO 0
+
+-- | Runs a STM action, and waits for the display to be fully updated
+-- before returning.
+waitDisplayChange :: STM a -> IO a
+waitDisplayChange a = do
+	r <- atomically a
+	c <- atomically $ dupTChan displayUpdateNotifier
+	b <- atomically $ do
+		!b <- succ <$> readTVar displayChangeBarrier
+		writeTVar displayChangeBarrier b
+		return b
+	atomically $ waitchange c b
+	return r
+  where
+	waitchange c b = do
+		change <- readTChan c
+		case change of
+			DisplayChangeBarrier b' | b' == b -> return ()
+			_ -> waitchange c b
 
 displayThread :: Bool -> TSem -> IO ()
 displayThread isterm endsignal = do
 	origwidth <- atomically consoleWidth
-	go ([], [], []) origwidth
+	origbarrier <- atomically (readTVar displayChangeBarrier)
+	go ([], [], []) origwidth origbarrier
   where
-	go origsnapshot@(orighandles, origregions, origlines) origwidth = do
+	go origsnapshot@(orighandles, origregions, origlines) origwidth origbarrier = do
 		let waitwidthchange = do
 			w <- consoleWidth
 			if w == origwidth then retry else return w
+		let waitbarrierchange = do
+			b <- readTVar displayChangeBarrier
+			if b /= origbarrier
+				then return b
+				else retry
 		let waitanychange =
 			(RegionChange <$> regionWaiter origsnapshot origwidth)
 				`orElse`
@@ -473,6 +503,10 @@ displayThread isterm endsignal = do
 			(TerminalResize <$> waitwidthchange)
 				`orElse`
 			(waitTSem endsignal >> pure Shutdown)
+				`orElse`
+			-- Must come last, so the changes above are
+			-- processed before barriers.
+			(DisplayChangeBarrier <$> waitbarrierchange)
 		(change, height) <- atomically $ (,)
 			<$> waitanychange
 			<*> consoleHeight
@@ -480,7 +514,7 @@ displayThread isterm endsignal = do
 		let update snapshot@(_, _, newlines) = do
 			when isterm $ do
 				changedLines (onscreen origlines) (onscreen newlines)
-			return $ go snapshot origwidth
+			return $ go snapshot origwidth origbarrier
 		next <- case change of
 			RegionChange snapshot -> update snapshot
 			RegionListChange snapshot -> update snapshot
@@ -493,13 +527,16 @@ displayThread isterm endsignal = do
 				let origlines' = onscreen origlines
 				inAreaAbove isterm (length origlines') origlines' $
 					emitOutputBuffer h buf
-				return $ go origsnapshot origwidth
+				return $ go origsnapshot origwidth origbarrier
 			TerminalResize newwidth -> do
 				newlines <- atomically (mapM (resizeRegion newwidth) orighandles)
 				when isterm $ do
 					resizeRecovery (onscreen newlines)
-				return $ go (orighandles, origregions, newlines) newwidth
-			Shutdown -> return $ return ()
+				return $ go (orighandles, origregions, newlines) newwidth origbarrier
+			Shutdown ->
+				return $ return ()
+			DisplayChangeBarrier b ->
+				return $ go origsnapshot origwidth b
 		atomically $ writeTChan displayUpdateNotifier change
 		next
 

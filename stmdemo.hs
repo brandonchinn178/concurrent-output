@@ -83,18 +83,9 @@ growingDots = withConsoleRegion Linear $ \r -> do
 
 runBash :: IO ()
 runBash = do
-	c <- atomically $ dupTChan displayUpdateNotifier
 	-- Temporarily clear whatever console regions are open.
-	rs <- atomically $ swapTMVar regionList []
-	atomically $ waitDisplayUpdate c
+	rs <- waitDisplayChange $ swapTMVar regionList []
 	putStrLn "We interrupt this demo to run a shell prompt. exit to continue!"
 	callCommand "bash"
 	-- Restore the console regions.
 	void $ atomically $ swapTMVar regionList rs
-
-waitDisplayUpdate :: TChan DisplayChange -> STM ()
-waitDisplayUpdate c = do
-	v <- readTChan c
-	case v of
-		RegionListChange ([],_,_) -> return ()
-		_ -> waitDisplayUpdate c
