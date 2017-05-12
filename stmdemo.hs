@@ -8,7 +8,6 @@ import Data.Time.Clock
 import Control.Monad
 import Data.Monoid
 import System.Process
-import Debug.Trace
 
 main :: IO ()
 main = void $ displayConsoleRegions $ do
