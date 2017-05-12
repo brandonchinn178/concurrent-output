@@ -7,14 +7,25 @@ import Control.Applicative
 import Data.Time.Clock
 import Control.Monad
 import Data.Monoid
+import System.Process
+import Debug.Trace
 
 main :: IO ()
 main = void $ displayConsoleRegions $ do
+	void titleRegion
 	ir <- infoRegion
 	cr <- clockRegion
 	rr <- rulerRegion
 	growingDots
+	runBash
+	growingDots
 	mapM_ closeConsoleRegion [ir, cr]
+
+titleRegion :: IO ConsoleRegion
+titleRegion = do
+	r <- openConsoleRegion Linear
+	setConsoleRegion r "STM demo!"
+	return r
 
 infoRegion :: IO ConsoleRegion
 infoRegion = do
@@ -48,18 +59,6 @@ clockRegion = do
 		rightAlign r
 		return r
 
-rightAlign :: ConsoleRegion -> STM ()
-rightAlign r = tuneDisplay r $ \t -> do
-        w <- consoleWidth
-        return (T.replicate (w - T.length t) (T.singleton ' ') <> t)
-
-growingDots = withConsoleRegion Linear $ \r -> do
-	atomically $ rightAlign r
-	width <- atomically consoleWidth
-	replicateM width $ do
-		appendConsoleRegion r "." 
-		threadDelay (100000)
-
 rulerRegion :: IO ConsoleRegion
 rulerRegion = do
 	r <- openConsoleRegion Linear
@@ -69,3 +68,34 @@ rulerRegion = do
 	return r
   where
 	nums = cycle $ concatMap show [0..9]
+
+rightAlign :: ConsoleRegion -> STM ()
+rightAlign r = tuneDisplay r $ \t -> do
+        w <- consoleWidth
+        return (T.replicate (w - T.length t) (T.singleton ' ') <> t)
+
+growingDots :: IO ()
+growingDots = withConsoleRegion Linear $ \r -> do
+	atomically $ rightAlign r
+	width <- atomically consoleWidth
+	void $ replicateM width $ do
+		appendConsoleRegion r "." 
+		threadDelay (100000)
+
+runBash :: IO ()
+runBash = do
+	c <- atomically $ dupTChan displayUpdateNotifier
+	-- Temporarily clear whatever console regions are open.
+	rs <- atomically $ swapTMVar regionList []
+	atomically $ waitDisplayUpdate c
+	putStrLn "We interrupt this demo to run a shell prompt. exit to continue!"
+	callCommand "bash"
+	-- Restore the console regions.
+	void $ atomically $ swapTMVar regionList rs
+
+waitDisplayUpdate :: TChan DisplayChange -> STM ()
+waitDisplayUpdate c = do
+	v <- readTChan c
+	case v of
+		RegionListChange ([],_,_) -> return ()
+		_ -> waitDisplayUpdate c

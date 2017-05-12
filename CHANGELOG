@@ -1,3 +1,13 @@
+concurrent-output (1.8.0) UNRELEASED; urgency=medium
+
+  * Added displayUpdateNotifier, which can be used to wait for
+    changes to console regions to be displayed.
+    (stmdemo has an example of using that to temporarily shut down the
+    region based display to run a bash prompt, and restore the region
+    display later.)
+
+ -- Joey Hess <id@joeyh.name>  Fri, 12 May 2017 16:13:34 -0400
+
 concurrent-output (1.7.9) unstable; urgency=medium
 
   * Allow lazy text to be used as an Outputable value, and as

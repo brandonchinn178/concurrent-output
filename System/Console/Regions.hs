@@ -108,6 +108,8 @@ module System.Console.Regions (
 	consoleWidth,
 	consoleHeight,
 	regionList,
+	displayUpdateNotifier,
+	DisplayChange(..),
 ) where
 
 import Data.Monoid
@@ -207,10 +209,16 @@ consoleWidth = munge . Console.width <$> readTVar consoleSize
 consoleHeight :: STM Int
 consoleHeight = Console.height <$> readTVar consoleSize
 
--- | The RegionList TMVar is left empty when `displayConsoleRegions`
--- is not running.
+-- | Check if `displayConsoleRegions` is running.
 regionDisplayEnabled :: IO Bool
 regionDisplayEnabled = atomically $ not <$> isEmptyTMVar regionList
+
+-- | This is a broadcast TChan, which gets a DisplayChange written to it
+-- after the display has been updated. It can be used to wait for something
+-- to be displayed.
+{-# NOINLINE displayUpdateNotifier #-}
+displayUpdateNotifier :: TChan DisplayChange
+displayUpdateNotifier = unsafePerformIO $ newBroadcastTChanIO
 
 -- | Many actions in this module can be run in either the IO monad
 -- or the STM monad. Using STM allows making several changes to the
@@ -437,11 +445,13 @@ trackConsoleWidth = do
 	installResizeHandler (Just getsz)
 
 data DisplayChange
-	= BufferChange (StdHandle, OutputBuffer)
+	= BufferChange BufferSnapshot 
 	| RegionChange RegionSnapshot
+	| RegionListChange RegionSnapshot
 	| TerminalResize Width
-	| EndSignal ()
+	| Shutdown
 
+type BufferSnapshot = (StdHandle, OutputBuffer)
 type RegionSnapshot = ([ConsoleRegion], [R], [[Text]])
 
 displayThread :: Bool -> TSem -> IO ()
@@ -456,22 +466,24 @@ displayThread isterm endsignal = do
 		let waitanychange =
 			(RegionChange <$> regionWaiter origsnapshot origwidth)
 				`orElse`
-			(RegionChange <$> regionListWaiter origsnapshot)
+			(RegionListChange <$> regionListWaiter origsnapshot)
 				`orElse`
 			(BufferChange <$> outputBufferWaiterSTM waitCompleteLines)
 				`orElse`
 			(TerminalResize <$> waitwidthchange)
 				`orElse`
-			(EndSignal <$> waitTSem endsignal)
+			(waitTSem endsignal >> pure Shutdown)
 		(change, height) <- atomically $ (,)
 			<$> waitanychange
 			<*> consoleHeight
 		let onscreen = take (height - 1) . concat
-		case change of
-			RegionChange snapshot@(_, _, newlines) -> do
-				when isterm $ do
-					changedLines (onscreen origlines) (onscreen newlines)
-				go snapshot origwidth
+		let update snapshot@(_, _, newlines) = do
+			when isterm $ do
+				changedLines (onscreen origlines) (onscreen newlines)
+			return $ go snapshot origwidth
+		next <- case change of
+			RegionChange snapshot -> update snapshot
+			RegionListChange snapshot -> update snapshot
 			BufferChange (h, buf) -> do
 				-- Note that even when every available line
 				-- is dedicated to visible regions, the
@@ -481,13 +493,15 @@ displayThread isterm endsignal = do
 				let origlines' = onscreen origlines
 				inAreaAbove isterm (length origlines') origlines' $
 					emitOutputBuffer h buf
-				go origsnapshot origwidth
+				return $ go origsnapshot origwidth
 			TerminalResize newwidth -> do
 				newlines <- atomically (mapM (resizeRegion newwidth) orighandles)
 				when isterm $ do
 					resizeRecovery (onscreen newlines)
-				go (orighandles, origregions, newlines) newwidth
-			EndSignal () -> return ()
+				return $ go (orighandles, origregions, newlines) newwidth
+			Shutdown -> return $ return ()
+		atomically $ writeTChan displayUpdateNotifier change
+		next
 
 readRegions :: [ConsoleRegion] -> STM [R]
 readRegions = mapM (\(ConsoleRegion h) -> readTVar h)
