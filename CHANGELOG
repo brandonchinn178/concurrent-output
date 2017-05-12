@@ -1,9 +1,9 @@
-concurrent-output (1.9.0) UNRELEASED; urgency=medium
+concurrent-output (1.9.0) unstable; urgency=medium
 
   * Replaced displayUpdateNotifier with a simpler and safer
     waitDisplayChange interface.
 
- -- Joey Hess <id@joeyh.name>  Fri, 12 May 2017 17:10:33 -0400
+ -- Joey Hess <id@joeyh.name>  Fri, 12 May 2017 17:17:09 -0400
 
 concurrent-output (1.8.0) unstable; urgency=medium
 
