@@ -1,4 +1,4 @@
-concurrent-output (1.8.0) UNRELEASED; urgency=medium
+concurrent-output (1.8.0) unstable; urgency=medium
 
   * Added displayUpdateNotifier, which can be used to wait for
     changes to console regions to be displayed.
@@ -6,7 +6,7 @@ concurrent-output (1.8.0) UNRELEASED; urgency=medium
     region based display to run a bash prompt, and restore the region
     display later.)
 
- -- Joey Hess <id@joeyh.name>  Fri, 12 May 2017 16:13:34 -0400
+ -- Joey Hess <id@joeyh.name>  Fri, 12 May 2017 16:27:41 -0400
 
 concurrent-output (1.7.9) unstable; urgency=medium
 
