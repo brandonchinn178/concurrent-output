@@ -1,11 +1,11 @@
-concurrent-output (1.9.1) UNRELEASED; urgency=medium
+concurrent-output (1.9.1) unstable; urgency=medium
 
   * Documentation fix: createProcessConcurrent has been available on
     Windows since 1.7.5 but the docs said not.
   * When all regions are closed, flush stdout so that the display gets
     updated, which didn't happen before.
 
- -- Joey Hess <id@joeyh.name>  Tue, 16 May 2017 14:40:18 -0400
+ -- Joey Hess <id@joeyh.name>  Tue, 16 May 2017 16:49:43 -0400
 
 concurrent-output (1.9.0) unstable; urgency=medium
 
