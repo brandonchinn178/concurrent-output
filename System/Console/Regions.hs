@@ -512,7 +512,7 @@ displayThread isterm endsignal = do
 			<*> consoleHeight
 		let onscreen = take (height - 1) . concat
 		let update snapshot@(_, _, newlines) = do
-			when isterm $ do
+			when isterm $
 				changedLines (onscreen origlines) (onscreen newlines)
 			return $ go snapshot origwidth origbarrier
 		next <- case change of
@@ -537,6 +537,7 @@ displayThread isterm endsignal = do
 				return $ return ()
 			DisplayChangeBarrier b ->
 				return $ go origsnapshot origwidth b
+		hFlush stdout
 		atomically $ writeTChan displayUpdateNotifier change
 		next
 
@@ -627,7 +628,6 @@ updateLines l
 #endif
 		cursorDown (sum (map (snd . fst) l'))
 		setCursorColumn 0
-		hFlush stdout
   where
 	l' = changeOffsets l 1 []
 
@@ -659,7 +659,6 @@ inAreaAbove isterm numlines ls outputter = do
 	when isterm $ do
 		setCursorColumn 0 -- just in case the output lacked a newline
 		displayLines (reverse ls)
-	hFlush stdout
 
 displayLines :: [Text] -> IO ()
 displayLines = mapM_ $ \l -> do
