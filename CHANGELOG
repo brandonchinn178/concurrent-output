@@ -1,3 +1,9 @@
+concurrent-output (1.9.2) unstable; urgency=medium
+
+  * Allow process-1.6.0.0.
+
+ -- Joey Hess <id@joeyh.name>  Fri, 19 May 2017 11:36:35 -0400
+
 concurrent-output (1.9.1) unstable; urgency=medium
 
   * Documentation fix: createProcessConcurrent has been available on
