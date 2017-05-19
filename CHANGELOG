@@ -1,3 +1,15 @@
+concurrent-output (1.10.0) UNRELEASED; urgency=medium
+
+  * Simplified by removing workaround for waitForProcess race
+    condition (https://github.com/haskell/process/issues/46).
+  * Depends on process-1.6.0.0 which fixed that race.
+  * ConcurrentProcessHandle is now a type alias for ProcessHandle,
+    and waitForProcessConcurrent simply calls waitForProcess.
+    These are now only provided to avoid breaking backwards
+    compatability.
+
+ -- Joey Hess <id@joeyh.name>  Fri, 19 May 2017 11:38:34 -0400
+
 concurrent-output (1.9.2) unstable; urgency=medium
 
   * Allow process-1.6.0.0.
