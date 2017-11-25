@@ -1,8 +1,8 @@
-concurrent-output (1.10.1) UNRELEASED; urgency=medium
+concurrent-output (1.10.1) unstable; urgency=medium
 
   * Allow ansi-terminal-0.7.
 
- -- Joey Hess <id@joeyh.name>  Sat, 25 Nov 2017 17:07:44 -0400
+ -- Joey Hess <id@joeyh.name>  Sat, 25 Nov 2017 17:11:50 -0400
 
 concurrent-output (1.10.0) unstable; urgency=medium
 
