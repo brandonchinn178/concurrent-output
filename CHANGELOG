@@ -1,3 +1,9 @@
+concurrent-output (1.10.3) unstable; urgency=medium
+
+  * Allow async-2.2.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 05 Feb 2018 11:07:27 -0400
+
 concurrent-output (1.10.2) unstable; urgency=medium
 
   * Allow ansi-terminal-0.8.
