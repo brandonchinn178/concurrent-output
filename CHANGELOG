@@ -1,3 +1,9 @@
+concurrent-output (1.10.5) unstable; urgency=medium
+
+  * Allow exceptions-0.10.
+
+ -- Joey Hess <id@joeyh.name>  Tue, 13 Mar 2018 11:50:39 -0400
+
 concurrent-output (1.10.4) unstable; urgency=medium
 
   * Allow exceptions-0.9.
