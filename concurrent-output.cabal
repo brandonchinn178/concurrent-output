@@ -51,7 +51,7 @@ Library
     Utility.Exception
 
   if (! os(Windows))
-    Build-Depends: unix (>= 2.7.0 && < 2.8.0)
+    Build-Depends: unix (>= 2.7.0 && < 2.9.0)
 
 source-repository head
   type: git
