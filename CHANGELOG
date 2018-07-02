@@ -1,3 +1,9 @@
+concurrent-output (1.10.6) unstable; urgency=medium
+
+  * Relax unix bound for ghc 8.6.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 02 Jul 2018 10:58:59 -0400
+
 concurrent-output (1.10.5) unstable; urgency=medium
 
   * Allow exceptions-0.10.
