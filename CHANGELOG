@@ -1,3 +1,9 @@
+concurrent-output (1.10.7) unstable; urgency=medium
+
+  * Allow stm-2.5.
+
+ -- Joey Hess <id@joeyh.name>  Sat, 22 Sep 2018 17:14:59 -0400
+
 concurrent-output (1.10.6) unstable; urgency=medium
 
   * Relax unix bound for ghc 8.6.
