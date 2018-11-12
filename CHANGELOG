@@ -1,3 +1,10 @@
+concurrent-output (1.10.8) UNRELEASED; urgency=medium
+
+  * Fix potential hang when waitDisplayChange is run multiple times
+    concurrently.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 12 Nov 2018 14:21:54 -0400
+
 concurrent-output (1.10.7) unstable; urgency=medium
 
   * Allow stm-2.5.

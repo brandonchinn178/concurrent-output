@@ -477,7 +477,7 @@ waitDisplayChange a = do
 	waitchange c b = do
 		change <- readTChan c
 		case change of
-			DisplayChangeBarrier b' | b' == b -> return ()
+			DisplayChangeBarrier b' | b' >= b -> return ()
 			_ -> waitchange c b
 
 displayThread :: Bool -> TSem -> IO ()
