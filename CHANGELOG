@@ -1,3 +1,10 @@
+concurrent-output (1.10.9) UNRELEASED; urgency=medium
+
+  * waitDisplayChange would deadlock if the STM action passed to it did not
+    cause any changes to the display. That is now safe to do.
+
+ -- Joey Hess <id@joeyh.name>  Mon, 19 Nov 2018 18:35:49 -0400
+
 concurrent-output (1.10.8) unstable; urgency=medium
 
   * Fix bug in waitDisplayChange that could result in an STM deadlock
