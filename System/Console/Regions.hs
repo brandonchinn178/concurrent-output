@@ -467,7 +467,7 @@ waitDisplayChange :: STM a -> IO a
 waitDisplayChange a = do
 	c <- atomically $ dupTChan displayUpdateNotifier
 	bv <- newEmptyTMVarIO
-	setbarrier bv `concurrently` waitchange c bv
+	_ <- setbarrier bv `concurrently` waitchange c bv
 	snd <$> atomically (readTMVar bv)
   where
 	setbarrier bv = atomically $ do

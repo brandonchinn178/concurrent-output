@@ -1,6 +1,7 @@
 concurrent-output (1.10.10) UNRELEASED; urgency=medium
 
   * Allow ansi-terminal-0.9.
+  * Fix a build warning.
 
  -- Joey Hess <id@joeyh.name>  Sun, 12 May 2019 16:20:37 -0400
 
