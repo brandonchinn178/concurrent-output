@@ -1,3 +1,9 @@
+concurrent-output (1.10.10) UNRELEASED; urgency=medium
+
+  * Allow ansi-terminal-0.9.
+
+ -- Joey Hess <id@joeyh.name>  Sun, 12 May 2019 16:20:37 -0400
+
 concurrent-output (1.10.9) unstable; urgency=medium
 
   * waitDisplayChange would deadlock if the STM action passed to it did not
