@@ -1,3 +1,9 @@
+concurrent-output (1.10.11) UNRELEASED; urgency=medium
+
+  * Improve documentation of how to use ANSI color codes.
+
+ -- Joey Hess <id@joeyh.name>  Wed, 12 Jun 2019 15:47:19 -0400
+
 concurrent-output (1.10.10) unstable; urgency=medium
 
   * Allow ansi-terminal-0.9.

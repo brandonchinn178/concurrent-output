@@ -258,10 +258,26 @@ instance ToRegionContent (STM Text) where
 -- necessary.
 --
 -- The value can include ANSI SGR escape sequences for changing
--- the colors etc of all or part of a region.
+-- the colors of all or part of a region. For this to display properly,
+-- a reset escape sequence must be included to get the color back
+-- to default. System.Console.ANSI makes it easy to construct such
+-- values. For example:
+--
+-- > import System.Console.ANSI
+-- > 
+-- > setConsoleRegion region 
+-- > 	( "hello "
+-- > 	<> setSGRCode [SetColor Foreground Vivid Red] 
+-- >	<> "Mars" 
+-- >	<> setSGRCode [Reset]
+-- > 	<> "!"
+-- >	)
 -- 
 -- Other ANSI escape sequences, especially those doing cursor
 -- movement, will mess up the layouts of regions. Caveat emptor.
+--
+-- ANSI SGR escape sequences that span multiple lines do not currently
+-- display as you might hope. (Patches would be accepted.)
 setConsoleRegion :: (ToRegionContent v, LiftRegion m) => ConsoleRegion -> v -> m ()
 setConsoleRegion r v = liftRegion $
 	modifyRegion r $ const $ pure $ toRegionContent v
