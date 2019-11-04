@@ -145,6 +145,7 @@ import Utility.Exception
 -- | Controls how a region is laid out in the console.
 --
 -- Here's an annotated example of how the console layout works.
+-- Each sequence of the same letter represents a distinct region.
 --
 -- > scrolling......
 -- > scrolling......
