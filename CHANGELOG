@@ -1,3 +1,9 @@
+concurrent-output (1.10.12) UNRELEASED; urgency=medium
+
+  * Iprove documentation about when withConcurrentOutput should be used.
+
+ -- Joey Hess <id@joeyh.name>  Sun, 31 May 2020 13:14:54 -0400
+
 concurrent-output (1.10.11) unstable; urgency=medium
 
   * Improve documentation of how to use ANSI color codes.

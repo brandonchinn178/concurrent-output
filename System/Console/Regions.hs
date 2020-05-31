@@ -421,7 +421,9 @@ removeChild child _parent@(ConsoleRegion pv) = do
 -- Note that this uses `lockOutput`, so it takes over all output to the
 -- console while the passed IO action is running. As well as displaying
 -- the console regions, this handles display of anything buffered by
--- `outputConcurrent` and `createProcessConcurrent`.
+-- `outputConcurrent` and `createProcessConcurrent`. So,
+-- `withConcurrentOutput` and `flushConcurrentOutput` should not be run
+-- while this is in use, and will block.
 --
 -- When standard output is not an ANSI capable terminal,
 -- console regions are not displayed.

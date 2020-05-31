@@ -102,7 +102,8 @@ dropOutputLock :: IO ()
 dropOutputLock = withLock $ void . takeTMVar
 
 -- | Use this around any actions that use `outputConcurrent`
--- or `createProcessConcurrent`
+-- or `createProcessConcurrent`, unless 
+-- `System.Console.Regions.displayConsoleRegions` is being used.
 --
 -- This is necessary to ensure that buffered concurrent output actually
 -- gets displayed before the program exits.

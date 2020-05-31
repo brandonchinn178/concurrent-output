@@ -7,7 +7,7 @@
 -- > import Control.Concurrent.Async
 -- > import System.Console.Concurrent
 -- >
--- > main = withConcurrentOutput $
+-- > main = withConcurrentOutput $ do
 -- > 	outputConcurrent "washed the car\n"
 -- > 		`concurrently`
 -- >	outputConcurrent "walked the dog\n"
