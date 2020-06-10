@@ -312,7 +312,9 @@ resizeRegion width (ConsoleRegion tv) = do
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
 withConsoleRegion :: (MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegion -> m a) -> m a
-withConsoleRegion ly = bracketIO (openConsoleRegion ly) closeConsoleRegion
+withConsoleRegion ly = bracketIO
+	(openConsoleRegion ly)
+	(uninterruptibleMask_ closeConsoleRegion)
 
 -- | Opens a new console region.
 openConsoleRegion :: LiftRegion m => RegionLayout -> m ConsoleRegion
