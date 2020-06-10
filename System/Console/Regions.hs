@@ -314,7 +314,7 @@ resizeRegion width (ConsoleRegion tv) = do
 withConsoleRegion :: (MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegion -> m a) -> m a
 withConsoleRegion ly = bracketIO
 	(openConsoleRegion ly)
-	(uninterruptibleMask_ closeConsoleRegion)
+	(uninterruptibleMask_ . closeConsoleRegion)
 
 -- | Opens a new console region.
 openConsoleRegion :: LiftRegion m => RegionLayout -> m ConsoleRegion
