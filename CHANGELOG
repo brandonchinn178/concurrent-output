@@ -9,6 +9,7 @@ concurrent-output (1.10.12) unstable; urgency=medium
     (However, System.Console.Concurrent is not async exception safe.)
   * Improve documentation about when withConcurrentOutput should be used.
   * Remove some unused code.
+  * Allow building with older ansi-terminal versions, not only 0.9+.
 
  -- Joey Hess <id@joeyh.name>  Wed, 10 Jun 2020 17:22:39 -0400
 
