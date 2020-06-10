@@ -1,3 +1,14 @@
+* Bug: 
+
+	let go = createProcessConcurrent ((proc "ls" []) { std_out = CreatePipe }) >>= \(_, Just oh, _,  p) -> print "hi"
+	in withConcurrentOutput $ concurrently go go
+
+  This should not output anything, but in fact it displays the output of
+  one of the ls processes at the console.
+
+  If a line is read from the handle, that line won't be printed, but the
+  rest of the output will be.
+
 * Parts of System.Console.Concurrent may not be async exception safe.
 
   If a thread is running an action from that module and an async exception
