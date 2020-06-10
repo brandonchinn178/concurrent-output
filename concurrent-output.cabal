@@ -47,7 +47,6 @@ Library
     System.Process.Concurrent
   Other-Modules:
     Utility.Monad
-    Utility.Data
     Utility.Exception
 
   if (! os(Windows))

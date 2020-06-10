@@ -31,8 +31,6 @@ import Control.Monad.IO.Class (liftIO, MonadIO)
 import System.IO.Error (isDoesNotExistError, ioeGetErrorType)
 import GHC.IO.Exception (IOErrorType(..))
 
-import Utility.Data
-
 {- Catches IO errors and returns a Bool -}
 catchBoolIO :: MonadCatch m => m Bool -> m Bool
 catchBoolIO = catchDefaultIO False
@@ -86,7 +84,7 @@ tryNonAsync a = go `catchNonAsync` (return . Left)
 tryWhenExists :: MonadCatch m => m a -> m (Maybe a)
 tryWhenExists a = do
 	v <- tryJust (guard . isDoesNotExistError) a
-	return (eitherToMaybe v)
+	return (either (const Nothing) Just v)
 
 {- Catches only exceptions caused by hardware faults.
  - Ie, disk IO error. -}
