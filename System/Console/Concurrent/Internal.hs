@@ -265,14 +265,17 @@ bgProcess p = do
 	-- Wait for the process for symmetry with fgProcess,
 	-- which does the same.
 	_ <- async $ void $ tryIO $ P.waitForProcess h
-	outbuf <- setupOutputBuffer StdOut stdout_h
-	errbuf <- setupOutputBuffer StdErr stderr_h
+	outbuf <- setupOutputBuffer StdOut (mungebuf (P.std_out p) stdout_h)
+	errbuf <- setupOutputBuffer StdErr (mungebuf (P.std_err p) stderr_h)
 	void $ async $ bufferWriter [outbuf, errbuf]
 	return r
   where
 	rediroutput ss
 		| willOutput ss = P.CreatePipe
 		| otherwise = ss
+	mungebuf ss mh
+		| willOutput ss = mh
+		| otherwise = Nothing
 	mungeret ss mh
 		| willOutput ss = Nothing
 		| otherwise = mh

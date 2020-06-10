@@ -2,6 +2,9 @@ concurrent-output (1.10.12) UNRELEASED; urgency=medium
 
   * Iprove documentation about when withConcurrentOutput should be used.
   * Remove some unused code.
+  * Bugfix: createProcessConcurrent would sometimes send the process's
+    output to the console when it was supposed to be piped to a handle.
+    (1.7.4 introduced this bug)
 
  -- Joey Hess <id@joeyh.name>  Sun, 31 May 2020 13:14:54 -0400
 
