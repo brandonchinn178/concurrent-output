@@ -312,7 +312,7 @@ resizeRegion width (ConsoleRegion tv) = do
 -- | Runs the action with a new console region, closing the region when
 -- the action finishes or on exception.
 withConsoleRegion :: (MonadIO m, MonadMask m) => RegionLayout -> (ConsoleRegion -> m a) -> m a
-withConsoleRegion ly = bracketIO (openConsoleRegion ly) (closeConsoleRegion)
+withConsoleRegion ly = bracketIO (openConsoleRegion ly) closeConsoleRegion
 
 -- | Opens a new console region.
 openConsoleRegion :: LiftRegion m => RegionLayout -> m ConsoleRegion
@@ -433,17 +433,17 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 	, lockOutput $ bracket setup cleanup (const a)
 	)
   where
-	setup = liftIO $ do
+	setup = liftIO $ uninterruptibleMask $ \unmask -> do
 		atomically $ putTMVar regionList []
 		endsignal <- atomically $ do
 			s <- newTSem 1
 			waitTSem s
 			return s
 		isterm <- liftIO $ hSupportsANSI stdout
-		when isterm trackConsoleWidth
-		da <- async $ displayThread isterm endsignal
+		when isterm (unmask trackConsoleWidth)
+		da <- async $ unmask $ displayThread isterm endsignal
 		return (isterm, da, endsignal)
-	cleanup (isterm, da, endsignal) = liftIO $ do
+	cleanup (isterm, da, endsignal) = liftIO $ uninterruptibleMask_ $ do
 		atomically $ signalTSem endsignal
 		void $ wait da
 		void $ atomically $ takeTMVar regionList
