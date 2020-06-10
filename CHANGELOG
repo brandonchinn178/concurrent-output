@@ -5,6 +5,10 @@ concurrent-output (1.10.12) UNRELEASED; urgency=medium
   * Bugfix: createProcessConcurrent would sometimes send the process's
     output to the console when it was supposed to be piped to a handle.
     (1.7.4 introduced this bug)
+  * System.Console.Regions should be safe to use in a thread that
+    receives async exceptions; displayConsoleRegions and withConsoleRegion
+    have been made async exception safe.
+    (However, System.Console.Concurrent is not async exception safe.)
 
  -- Joey Hess <id@joeyh.name>  Sun, 31 May 2020 13:14:54 -0400
 
