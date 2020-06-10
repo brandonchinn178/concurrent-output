@@ -1,3 +1,10 @@
+* Parts of System.Console.Concurrent may not be async exception safe.
+
+  If a thread is running an action from that module and an async exception
+  is sent to it, it may result in a deadlock or other problem.
+
+  (System.Console.Regions has been made safe.)
+
 * Calling setConsoleRegion with something that throws an error
   will cause no further display updates to happen.
   
