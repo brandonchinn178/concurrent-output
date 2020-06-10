@@ -168,7 +168,12 @@ errorConcurrent :: Outputable v => v -> IO ()
 errorConcurrent = outputConcurrent' StdErr
 
 outputConcurrent' :: Outputable v => StdHandle -> v -> IO ()
-outputConcurrent' stdh v = bracket setup cleanup go
+outputConcurrent' stdh v = do
+	-- Use a worker thread. This is so any async exception that
+	-- is thrown to the current thread does not affect
+	-- tryTakeOutputLock, which is not async exception safe.
+	worker <- async $ bracket setup cleanup go
+	wait worker
   where
 	setup = tryTakeOutputLock
 	cleanup False = return ()

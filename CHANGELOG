@@ -1,3 +1,10 @@
+concurrent-output (1.10.13) UNRELEASED; urgency=medium
+
+  * outputConcurrent and errorConcurrent are now safe to call from a thread
+    that receives async exceptions.
+
+ -- Joey Hess <id@joeyh.name>  Wed, 10 Jun 2020 18:03:54 -0400
+
 concurrent-output (1.10.12) unstable; urgency=medium
 
   * Bugfix: createProcessConcurrent would sometimes send the process's
