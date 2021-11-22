@@ -3,7 +3,8 @@
   If a thread is running an action from that module and an async exception
   is sent to it, it may result in a deadlock or other problem.
 
-  (System.Console.Regions has been made safe.)
+  (System.Console.Regions has been made safe,
+  also outputConcurrent and errorConcurrent.)
 
   Particularly problematic is takeOutputLock', which takes the lock
   and then outputs buffers to the console. If the emitOutputBuffer
