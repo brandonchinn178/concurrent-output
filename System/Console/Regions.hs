@@ -771,6 +771,8 @@ endOSC c = c == '\BEL'
 endSGR :: Char
 endSGR = 'm'
 
+#ifndef mingw32_HOST_OS
+
 -- | Finds the least expensive output to make a console that was displaying
 -- the old line display the new line. Cursor starts at far left.
 --
@@ -906,3 +908,5 @@ combineSGRCodes as bs =
 		| x >= 90 && x <= 97 = Just (Foreground, x)
 		| x >= 100 && x <= 107 = Just (Background, x)
 		| otherwise = Nothing
+
+#endif
