@@ -1,6 +1,7 @@
 concurrent-output (1.10.18) UNRELEASED; urgency=medium
 
   * Avoid some build warnings on Windows.
+  * Allow ansi-terminal-1.0
 
  -- Joey Hess <id@joeyh.name>  Tue, 21 Mar 2023 18:56:01 -0400
 
