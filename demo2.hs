@@ -9,7 +9,7 @@ main = displayConsoleRegions $ void $ mapConcurrently id
 	, spinner 100 1 "Bubbles!!!!" setConsoleRegion ".oOo." (withtitle 1)
 	, spinner 100 1 "Dots......!" appendConsoleRegion "."  (const (take 3))
 	, spinner  30 2 "KleisiFish?" setConsoleRegion "  <=<   <=<  " (withtitle 10)
-	, spinner  10 9 "Countdowns!" setConsoleRegion
+	, spinner   9 9 "Countdowns!" setConsoleRegion
 		(reverse ([1..10] :: [Int]))
 		(\t n -> t ++ show (head n))
 	]
