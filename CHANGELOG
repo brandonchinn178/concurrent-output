@@ -1,8 +1,8 @@
-concurrent-output (1.10.19) UNRELEASED; urgency=medium
+concurrent-output (1.10.19) unstable; urgency=medium
 
   * Support building for WASM.
 
- -- Joey Hess <id@joeyh.name>  Wed, 30 Aug 2023 15:58:12 -0400
+ -- Joey Hess <id@joeyh.name>  Wed, 30 Aug 2023 16:03:03 -0400
 
 concurrent-output (1.10.18) unstable; urgency=medium
 
