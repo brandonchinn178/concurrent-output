@@ -126,17 +126,19 @@ import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
 import System.Console.ANSI
-import qualified System.Console.Terminal.Size as Console
 import System.IO
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Read
 import Data.List (intercalate, nubBy)
+import Control.Applicative
+import Prelude
+#ifdef VERSION_terminal_size
+import qualified System.Console.Terminal.Size as Console
 #ifndef mingw32_HOST_OS
 import System.Posix.Signals
 import System.Posix.Signals.Exts
 #endif
-import Control.Applicative
-import Prelude
+#endif
 
 import System.Console.Concurrent
 import Utility.Monad
@@ -182,22 +184,26 @@ newtype RegionContent = RegionContent (STM Text)
 regionList :: TMVar [ConsoleRegion]
 regionList = unsafePerformIO newEmptyTMVarIO
 
--- | On Unix systems, this TVar is automatically updated when the
--- terminal is resized. On Windows, it is only initialized on program start
--- with the current terminal size.
+data ConsoleSize = ConsoleSize
+	{ _consoleHeight :: Int
+	, _consoleWidth :: Int
+	}
+
 {-# NOINLINE consoleSize #-}
-consoleSize :: TVar (Console.Window Int)
-consoleSize = unsafePerformIO $ newTVarIO $ 
-	Console.Window { Console.width = 80, Console.height = 25}
+consoleSize :: TVar ConsoleSize
+consoleSize = unsafePerformIO $ newTVarIO $
+	ConsoleSize { _consoleWidth = 80, _consoleHeight = 25}
 
 type Width = Int
 
 -- | Gets the width of the console.
 --
 -- On Unix, this is automatically updated when the terminal is resized.
--- On Windows, it is only initialized on program start.
+-- On Windows, it is determined at start. On WASM,
+-- the console width is hard coded to 80 since WASI does not provide a way
+-- to determine it.
 consoleWidth :: STM Int
-consoleWidth = munge . Console.width <$> readTVar consoleSize
+consoleWidth = munge . _consoleWidth <$> readTVar consoleSize
   where
 #ifndef mingw32_HOST_OS
 	munge = id
@@ -208,8 +214,13 @@ consoleWidth = munge . Console.width <$> readTVar consoleSize
 #endif
 
 -- | Get the height of the console.
+--
+-- On Unix, this is automatically updated when the terminal is resized.
+-- On Windows, it is determined at start. On WASM,
+-- the console heigth is hard coded to 25 since WASI does not provide a way
+-- to determine it.
 consoleHeight :: STM Int
-consoleHeight = Console.height <$> readTVar consoleSize
+consoleHeight = _consoleHeight <$> readTVar consoleSize
 
 -- | Check if `displayConsoleRegions` is running.
 regionDisplayEnabled :: IO Bool
@@ -453,11 +464,20 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 			installResizeHandler Nothing
 
 trackConsoleWidth :: IO ()
+#ifdef VERSION_terminal_size
 trackConsoleWidth = do
-	let getsz = maybe noop (atomically . writeTVar consoleSize)
+	let getsz = maybe noop (atomically . writeTVar consoleSize . conv)
 		=<< Console.size
 	getsz
 	installResizeHandler (Just getsz)
+  where
+	conv wsz = ConsoleSize
+		{ _consoleWidth = Console.width wsz
+		, _consoleHeight = Console.height wsz
+		}
+#else
+trackConsoleWidth = return ()
+#endif
 
 data DisplayChange
 	= BufferChange BufferSnapshot 
@@ -694,8 +714,12 @@ displayLines = mapM_ $ \l -> do
 
 installResizeHandler :: Maybe (IO ()) -> IO ()
 #ifndef mingw32_HOST_OS
+#ifdef VERSION_terminal_size
 installResizeHandler h = void $
 	installHandler windowChange (maybe Default Catch h) Nothing
+#else
+installResizeHandler _ = return ()
+#endif
 #else
 installResizeHandler _ = return ()
 #endif

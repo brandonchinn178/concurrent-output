@@ -40,7 +40,6 @@ Library
     , transformers (>= 0.3.0 && < 0.7.0)
     , exceptions (>= 0.6.0 && < 0.11.0)
     , ansi-terminal (>= 0.6.2 && < 1.1.0)
-    , terminal-size (>= 0.3.0 && < 0.4.0)
   Exposed-Modules:
     System.Console.Concurrent
     System.Console.Concurrent.Internal
@@ -52,6 +51,8 @@ Library
 
   if (! os(Windows))
     Build-Depends: unix (>= 2.7.0 && < 2.9.0)
+  if (! arch(wasm32))
+    Build-Depends: terminal-size (>= 0.3.0 && < 0.4.0)
 
 source-repository head
   type: git

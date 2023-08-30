@@ -1,3 +1,9 @@
+concurrent-output (1.10.19) UNRELEASED; urgency=medium
+
+  * Support building for WASM.
+
+ -- Joey Hess <id@joeyh.name>  Wed, 30 Aug 2023 15:58:12 -0400
+
 concurrent-output (1.10.18) unstable; urgency=medium
 
   * Avoid some build warnings on Windows.
