@@ -1,3 +1,13 @@
+* Make sure that any files opened by concurrent-output are opened with the
+  close-on-exec bit. This avoids a process execed by a thread accidentially
+  inheriting a FD.
+
+  addOutputBuffer uses openTempFile and emitOutputBuffer uses T.readFile.
+  Neither of those set the close-on-exec bit currently.
+
+  The openTempFile probably needs to switch to file-io after this issue is
+  addressed: https://github.com/haskell/file-io/issues/44
+
 * System.Console.Regions handling of outputConcurrent and errorConcurrent
   when the output lacks a newline is surprising. The output may never be
   displayed. A better approach:
