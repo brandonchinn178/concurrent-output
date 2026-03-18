@@ -629,7 +629,7 @@ changedLines origlines newlines
 		let addedlines = reverse (take delta newlines)
 		displayLines addedlines
 		-- Some existing lines may have also changed..
-		let scrolledlines = addedlines ++ origlines
+		let scrolledlines = reverse addedlines ++ origlines
 		diffUpdate scrolledlines newlines
 	| otherwise = do
 		-- Some lines were removed. Move up that many lines,
