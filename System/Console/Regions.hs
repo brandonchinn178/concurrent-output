@@ -764,7 +764,7 @@ calcLines' width collectedlines collectedSGR i displaysize len t
 
 	skipansi toend isCSI = case T.findIndex toend (T.drop (i+2) t) of
 		Just csiend -> calcLines' width collectedlines 
-			(addSGR (csiend+2)) (i+2+csiend) (displaysize-1) len t
+			(addSGR (csiend+2)) (i+3+csiend) displaysize len t
 		Nothing -> reverse (finishline t)
 	  where
 		addSGR csiend
