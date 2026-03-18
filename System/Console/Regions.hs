@@ -747,7 +747,7 @@ calcLines' width collectedlines collectedSGR i displaysize len t
 		then reverse (finishline t)
 		else reverse collectedlines
 	| t1 == '\n' = calcLines' width (finishline $ T.init currline)
-		[] 0 1 (T.length rest) (contSGR rest)
+		[] 0 1 (T.length rest) rest
 	-- ANSI escape sequences do not take up space on screen.
 	| t1 == '\ESC' && i+1 < len = case T.index t (i+1) of
 		'[' -> skipansi endCSI True
@@ -756,11 +756,12 @@ calcLines' width collectedlines collectedSGR i displaysize len t
 	-- Control characters do not take up space on screen.
 	| isControl t1 = calcLines' width collectedlines collectedSGR (i+1) displaysize len t
 	| displaysize >= width = calcLines' width (finishline currline)
-		[] 0 1 (T.length rest) (contSGR rest)
+		[] 0 1 (T.length rest) rest
 	| otherwise = calcLines' width collectedlines collectedSGR (i+1) (displaysize+1) len t
   where
 	t1 = T.index t i
-	(currline, rest) = T.splitAt (i+1) t
+	(currline, restRaw) = T.splitAt (i+1) t
+	rest = contSGR restRaw
 
 	skipansi toend isCSI = case T.findIndex toend (T.drop (i+2) t) of
 		Just csiend -> calcLines' width collectedlines 
