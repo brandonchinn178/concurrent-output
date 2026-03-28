@@ -75,6 +75,7 @@ module System.Console.Regions (
 	LiftRegion(..),
 	-- * Initialization
 	displayConsoleRegions,
+	displayConsoleRegions',
 	withConsoleRegion,
 	openConsoleRegion,
 	newConsoleRegion,
@@ -126,8 +127,10 @@ import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
 import System.Console.ANSI
-import System.IO
+import System.IO hiding (stdout, stderr)
+import qualified System.IO as IO (stdout)
 import System.IO.Unsafe (unsafePerformIO)
+import GHC.IO.Handle (hDuplicate)
 import Text.Read
 import Data.List (intercalate, nubBy)
 import Control.Applicative
@@ -141,6 +144,7 @@ import System.Posix.Signals.Exts
 #endif
 
 import System.Console.Concurrent
+import qualified System.Console.Concurrent.Internal as Internal
 import Utility.Monad
 import Utility.Exception
 
@@ -441,18 +445,41 @@ removeChild child _parent@(ConsoleRegion pv) = do
 -- When standard output is not an ANSI capable terminal,
 -- console regions are not displayed.
 displayConsoleRegions :: (MonadIO m, MonadMask m) => m a -> m a
-displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
+displayConsoleRegions = displayConsoleRegions' Nothing
+
+-- | If a handle is specified, use it for displaying the regions. If Nothing is
+-- passed, use the handle currently set as stdout.
+displayConsoleRegions' :: (MonadIO m, MonadMask m) => Maybe Handle -> m a -> m a
+displayConsoleRegions' mStdout a = ifM (liftIO regionDisplayEnabled)
 	( a -- displayConsoleRegions is already running
-	, lockOutput $ bracket setup cleanup (const a)
+	, lockOutput $
+		bracket setup cleanup . const $
+			bracket setHandle cleanupHandle . const $
+				a
 	)
   where
+	setHandle = liftIO $ do
+		(stdout, cleanupStdout) <-
+			case mStdout of
+				Just stdout -> pure (stdout, pure ())
+				Nothing -> do
+					-- Save stdout, in case it gets redirected in the future
+					stdout <- hDuplicate IO.stdout
+					pure (stdout, hClose stdout)
+		let stdoutHandleVar = Internal.stdoutHandle Internal.globalOutputHandle
+		orig <- atomically $ swapTMVar stdoutHandleVar stdout
+		pure $ do
+			_ <- atomically $ swapTMVar stdoutHandleVar orig
+			cleanupStdout
+  	cleanupHandle = liftIO
+
 	setup = liftIO $ uninterruptibleMask $ \unmask -> do
 		atomically $ putTMVar regionList []
 		endsignal <- atomically $ do
 			s <- newTSem 1
 			waitTSem s
 			return s
-		isterm <- liftIO $ hSupportsANSI stdout
+		isterm <- liftIO . hSupportsANSI =<< Internal.toHandle Internal.StdOut
 		when isterm (unmask trackConsoleWidth)
 		da <- async $ unmask $ displayThread isterm endsignal
 		return (isterm, da, endsignal)
@@ -584,7 +611,7 @@ displayThread isterm endsignal = do
 				return $ return ()
 			DisplayChangeBarrier b ->
 				return $ go origsnapshot origwidth b
-		hFlush stdout
+		hFlush =<< Internal.toHandle Internal.StdOut
 		atomically $ writeTChan displayUpdateNotifier change
 		next
 
@@ -660,6 +687,7 @@ updateLines :: [((Text, Bool), Text)] -> IO ()
 updateLines l
 	| null l' = noop
 	| otherwise = do
+		stdout <- Internal.toHandle Internal.StdOut
 		forM_ l' $ \((newt, offset), oldt) -> do
 			setCursorColumn 0
 			cursorUp offset
@@ -701,7 +729,7 @@ inAreaAbove isterm numlines ls outputter = do
 		clearFromCursorToScreenEnd
 	-- Flush stdout now, because the outputter may write to stderr, so
 	-- the cursor needs to be moved first.
-	hFlush stdout
+	hFlush =<< Internal.toHandle Internal.StdOut
 	outputter
 	when isterm $ do
 		setCursorColumn 0 -- just in case the output lacked a newline
@@ -709,6 +737,7 @@ inAreaAbove isterm numlines ls outputter = do
 
 displayLines :: [Text] -> IO ()
 displayLines = mapM_ $ \l -> do
+	stdout <- Internal.toHandle Internal.StdOut
 	T.hPutStr stdout l
 	putChar '\n'
 

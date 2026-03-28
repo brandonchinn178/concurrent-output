@@ -13,7 +13,8 @@
 
 module System.Console.Concurrent.Internal where
 
-import System.IO
+import System.IO hiding (stdout, stderr)
+import qualified System.IO as IO (stdout, stderr)
 import System.Directory
 import System.Exit
 import Control.Monad
@@ -40,6 +41,8 @@ data OutputHandle = OutputHandle
 	, outputBuffer :: TMVar OutputBuffer
 	, errorBuffer :: TMVar OutputBuffer
 	, outputThreads :: TMVar Integer
+	, stdoutHandle :: TMVar Handle
+	, stderrHandle :: TMVar Handle
 	}
 
 data Lock = Locked
@@ -52,6 +55,8 @@ globalOutputHandle = unsafePerformIO $ OutputHandle
 	<*> newTMVarIO (OutputBuffer [])
 	<*> newTMVarIO (OutputBuffer [])
 	<*> newTMVarIO 0
+	<*> newTMVarIO IO.stdout
+	<*> newTMVarIO IO.stderr
 
 -- | Holds a lock while performing an action. This allows the action to
 -- perform its own output to the console, without using functions from this
@@ -169,23 +174,23 @@ errorConcurrent = outputConcurrent' StdErr
 
 outputConcurrent' :: Outputable v => StdHandle -> v -> IO ()
 outputConcurrent' stdh v = do
+	h <- toHandle stdh
 	-- Use a worker thread. This is so any async exception that
 	-- is thrown to the current thread does not affect
 	-- tryTakeOutputLock, which is not async exception safe.
-	worker <- async $ bracket setup cleanup go
+	worker <- async $ bracket setup cleanup (go h)
 	wait worker
   where
 	setup = tryTakeOutputLock
 	cleanup False = return ()
 	cleanup True = dropOutputLock
-	go True = do
+	go h True = do
 		T.hPutStr h (toOutput v)
 		hFlush h
-	go False = do
+	go _ False = do
 		oldbuf <- atomically $ takeTMVar bv
 		newbuf <- addOutputBuffer (Output (toOutput v)) oldbuf
 		atomically $ putTMVar bv newbuf
-	h = toHandle stdh
 	bv = bufferFor stdh
 
 -- | This alias is provided to avoid breaking backwards compatibility.
@@ -295,9 +300,9 @@ data OutputBuffer = OutputBuffer [OutputBufferedActivity]
 
 data StdHandle = StdOut | StdErr
 
-toHandle :: StdHandle -> Handle
-toHandle StdOut = stdout
-toHandle StdErr = stderr
+toHandle :: StdHandle -> IO Handle
+toHandle StdOut = atomically . readTMVar $ stdoutHandle globalOutputHandle
+toHandle StdErr = atomically . readTMVar $ stderrHandle globalOutputHandle
 
 bufferFor :: StdHandle -> TMVar OutputBuffer
 bufferFor StdOut = outputBuffer globalOutputHandle
@@ -495,14 +500,14 @@ endsNewLine t = not (T.null t) && T.last t == '\n'
 -- If you use this, you should use `lockOutput` to ensure you're the only
 -- thread writing to the console.
 emitOutputBuffer :: StdHandle -> OutputBuffer -> IO ()
-emitOutputBuffer stdh (OutputBuffer l) = 
+emitOutputBuffer stdh (OutputBuffer l) =  do
+	outh <- toHandle stdh
 	forM_ (reverse l) $ \ba -> case ba of
-		Output t -> emit t
+		Output t -> emit outh t
 		InTempFile tmp _ -> do
-			emit =<< T.readFile tmp
+			emit outh =<< T.readFile tmp
 			void $ tryWhenExists $ removeFile tmp
   where
-	outh = toHandle stdh
-	emit t = void $ tryIO $ do
+	emit outh t = void $ tryIO $ do
 		T.hPutStr outh t
 		hFlush outh
