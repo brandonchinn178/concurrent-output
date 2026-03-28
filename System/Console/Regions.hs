@@ -120,7 +120,6 @@ import Data.Char
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as L
 import qualified Data.Text.IO as T
-import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Control.Monad
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -131,6 +130,7 @@ import System.Console.ANSI
 import System.IO hiding (stdout, stderr)
 import qualified System.IO as IO (stdout)
 import System.IO.Unsafe (unsafePerformIO)
+import GHC.IO.Handle (hDuplicate)
 import Text.Read
 import Data.List (intercalate, nubBy)
 import Control.Applicative
@@ -459,12 +459,18 @@ displayConsoleRegions' mStdout a = ifM (liftIO regionDisplayEnabled)
 	)
   where
 	setHandle = liftIO $ do
-		let stdout = fromMaybe IO.stdout mStdout
+		(stdout, cleanupStdout) <-
+			case mStdout of
+				Just stdout -> pure (stdout, pure ())
+				Nothing -> do
+					-- Save stdout, in case it gets redirected in the future
+					stdout <- hDuplicate IO.stdout
+					pure (stdout, hClose stdout)
 		let stdoutHandleVar = Internal.stdoutHandle Internal.globalOutputHandle
 		orig <- atomically $ swapTMVar stdoutHandleVar stdout
 		pure $ do
 			_ <- atomically $ swapTMVar stdoutHandleVar orig
-			pure ()
+			cleanupStdout
   	cleanupHandle = liftIO
 
 	setup = liftIO $ uninterruptibleMask $ \unmask -> do
