@@ -75,6 +75,7 @@ module System.Console.Regions (
 	LiftRegion(..),
 	-- * Initialization
 	displayConsoleRegions,
+	displayConsoleRegions',
 	withConsoleRegion,
 	openConsoleRegion,
 	newConsoleRegion,
@@ -119,6 +120,7 @@ import Data.Char
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as L
 import qualified Data.Text.IO as T
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Control.Monad
 import Control.Monad.IO.Class (liftIO, MonadIO)
@@ -127,6 +129,7 @@ import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
 import System.Console.ANSI
 import System.IO hiding (stdout, stderr)
+import qualified System.IO as IO (stdout)
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Read
 import Data.List (intercalate, nubBy)
@@ -442,11 +445,28 @@ removeChild child _parent@(ConsoleRegion pv) = do
 -- When standard output is not an ANSI capable terminal,
 -- console regions are not displayed.
 displayConsoleRegions :: (MonadIO m, MonadMask m) => m a -> m a
-displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
+displayConsoleRegions = displayConsoleRegions' Nothing
+
+-- | If a handle is specified, use it for displaying the regions. If Nothing is
+-- passed, use the handle currently set as stdout.
+displayConsoleRegions' :: (MonadIO m, MonadMask m) => Maybe Handle -> m a -> m a
+displayConsoleRegions' mStdout a = ifM (liftIO regionDisplayEnabled)
 	( a -- displayConsoleRegions is already running
-	, lockOutput $ bracket setup cleanup (const a)
+	, lockOutput $
+		bracket setup cleanup . const $
+			bracket setHandle cleanupHandle . const $
+				a
 	)
   where
+	setHandle = liftIO $ do
+		let stdout = fromMaybe IO.stdout mStdout
+		let stdoutHandleVar = Internal.stdoutHandle Internal.globalOutputHandle
+		orig <- atomically $ swapTMVar stdoutHandleVar stdout
+		pure $ do
+			_ <- atomically $ swapTMVar stdoutHandleVar orig
+			pure ()
+  	cleanupHandle = liftIO
+
 	setup = liftIO $ uninterruptibleMask $ \unmask -> do
 		atomically $ putTMVar regionList []
 		endsignal <- atomically $ do
