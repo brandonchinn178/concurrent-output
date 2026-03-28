@@ -126,7 +126,7 @@ import Control.Concurrent.STM
 import Control.Concurrent.STM.TSem
 import Control.Concurrent.Async
 import System.Console.ANSI
-import System.IO
+import System.IO hiding (stdout, stderr)
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Read
 import Data.List (intercalate, nubBy)
@@ -141,6 +141,7 @@ import System.Posix.Signals.Exts
 #endif
 
 import System.Console.Concurrent
+import qualified System.Console.Concurrent.Internal as Internal
 import Utility.Monad
 import Utility.Exception
 
@@ -452,7 +453,7 @@ displayConsoleRegions a = ifM (liftIO regionDisplayEnabled)
 			s <- newTSem 1
 			waitTSem s
 			return s
-		isterm <- liftIO $ hSupportsANSI stdout
+		isterm <- liftIO . hSupportsANSI =<< Internal.toHandle Internal.StdOut
 		when isterm (unmask trackConsoleWidth)
 		da <- async $ unmask $ displayThread isterm endsignal
 		return (isterm, da, endsignal)
@@ -584,7 +585,7 @@ displayThread isterm endsignal = do
 				return $ return ()
 			DisplayChangeBarrier b ->
 				return $ go origsnapshot origwidth b
-		hFlush stdout
+		hFlush =<< Internal.toHandle Internal.StdOut
 		atomically $ writeTChan displayUpdateNotifier change
 		next
 
@@ -660,6 +661,7 @@ updateLines :: [((Text, Bool), Text)] -> IO ()
 updateLines l
 	| null l' = noop
 	| otherwise = do
+		stdout <- Internal.toHandle Internal.StdOut
 		forM_ l' $ \((newt, offset), oldt) -> do
 			setCursorColumn 0
 			cursorUp offset
@@ -701,7 +703,7 @@ inAreaAbove isterm numlines ls outputter = do
 		clearFromCursorToScreenEnd
 	-- Flush stdout now, because the outputter may write to stderr, so
 	-- the cursor needs to be moved first.
-	hFlush stdout
+	hFlush =<< Internal.toHandle Internal.StdOut
 	outputter
 	when isterm $ do
 		setCursorColumn 0 -- just in case the output lacked a newline
@@ -709,6 +711,7 @@ inAreaAbove isterm numlines ls outputter = do
 
 displayLines :: [Text] -> IO ()
 displayLines = mapM_ $ \l -> do
+	stdout <- Internal.toHandle Internal.StdOut
 	T.hPutStr stdout l
 	putChar '\n'
 
